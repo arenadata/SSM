@@ -34,6 +34,7 @@ import org.smartdata.hive.fetch.filter.HmsEventFilter;
 import org.smartdata.hive.fetch.filter.HmsEventNameIgnoreFilter;
 import org.smartdata.hive.fetch.ignored.HmsIgnoredTableRenameHandler;
 import org.smartdata.hive.snapshot.HiveNotificationEventFactory;
+import org.smartdata.model.HiveOperation;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -82,6 +83,8 @@ import static org.smartdata.hive.fetch.HiveEntity.TABLE;
 import static org.smartdata.hive.fetch.HiveOperation.CREATE;
 import static org.smartdata.hive.fetch.HiveOperation.DROP;
 import static org.smartdata.hive.fetch.ignored.HmsIgnoredTableRenameHandlerTest.assertDropTableEvent;
+import static org.smartdata.model.HiveOperation.CREATE;
+import static org.smartdata.model.HiveOperation.DROP;
 
 public class HmsInFlightEventSourceTest {
 
