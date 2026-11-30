@@ -209,7 +209,7 @@ public class TestClusterManager extends TestDaoBase {
 
   private ClusterManager managerAt(Instant now) {
     return new ClusterManager(clusterDao,
-        new AuditService(daoProvider.userActivityDao()),
+        new AuditService(daoProvider.userActivityDao(), metaStore.transactionManager()),
         new ThreadScopeSmartPrincipalManager(new AnonymousDefaultPrincipalProvider()),
         Clock.fixed(now, ZoneOffset.UTC));
   }

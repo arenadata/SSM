@@ -21,5 +21,6 @@ public enum UserActivityOperation {
   CREATE,
   DELETE,
   START,
-  STOP
+  STOP,
+  UPDATE
 }

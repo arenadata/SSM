@@ -20,10 +20,13 @@ package org.smartdata.metastore.dao;
 import org.smartdata.metastore.queries.sort.ReplicationPolicySortField;
 import org.smartdata.model.replication.ReplicationPoliciesInfo;
 import org.smartdata.model.replication.ReplicationPolicyInfo;
+import org.smartdata.model.replication.ReplicationPolicyStatus;
 import org.smartdata.model.request.ReplicationPolicySearchRequest;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 public interface ReplicationPolicyDao extends Searchable<
     ReplicationPolicySearchRequest, ReplicationPolicyInfo, ReplicationPolicySortField> {
@@ -38,11 +41,21 @@ public interface ReplicationPolicyDao extends Searchable<
   long insert(ReplicationPolicyInfo policy);
 
   /**
-   * Updates all the fields of the policy with the same id, except the creation time.
+   * Updates all the fields of the policy with the same id and one of the expected statuses,
+   * except the status and the creation time.
    *
-   * @return true if the policy was found and updated
+   * @return true if the policy with one of the expected statuses was found and updated
    */
-  boolean update(ReplicationPolicyInfo policy);
+  boolean updateSettings(
+      ReplicationPolicyInfo policy, Set<ReplicationPolicyStatus> expectedStatuses);
+
+  /**
+   * Changes the status of the policy, if it has one of the expected statuses.
+   *
+   * @return true if the policy with one of the expected statuses was found and updated
+   */
+  boolean updateStatus(long id, Set<ReplicationPolicyStatus> expectedStatuses,
+      ReplicationPolicyStatus newStatus, Instant updateTime);
 
   /**
    * Returns distinct tags of all the policies in the alphabetical order.

@@ -80,7 +80,8 @@ public class TestReplicationPolicyManager extends TestDaoBase {
   public void init() {
     policyDao = daoProvider.replicationPolicyDao();
     clusterDao = daoProvider.clusterDao();
-    auditService = new AuditService(daoProvider.userActivityDao());
+    auditService = new AuditService(
+        daoProvider.userActivityDao(), metaStore.transactionManager());
     principalManager = new ThreadScopeSmartPrincipalManager(
         new AnonymousDefaultPrincipalProvider());
     clusterManager = new ClusterManager(clusterDao, auditService, principalManager,

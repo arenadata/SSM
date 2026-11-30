@@ -19,14 +19,24 @@ package org.smartdata.metastore.dao;
 
 import org.smartdata.metastore.queries.sort.ClusterSortField;
 import org.smartdata.model.ClusterInfo;
+import org.smartdata.model.ClusterStatus;
 import org.smartdata.model.request.ClusterSearchRequest;
 
+import java.time.Instant;
 import java.util.Optional;
 
 public interface ClusterDao
     extends Searchable<ClusterSearchRequest, ClusterInfo, ClusterSortField> {
 
   Optional<ClusterInfo> getById(long id);
+
+  /**
+   * Fetches the cluster and locks it until the end of the current transaction,
+   * so that the cluster can't be modified concurrently.
+   *
+   * @throws IllegalStateException if there is no active transaction
+   */
+  Optional<ClusterInfo> getByIdForUpdate(long id);
 
   /**
    * Inserts the cluster ignoring its id.
@@ -36,9 +46,18 @@ public interface ClusterDao
   long insert(ClusterInfo cluster);
 
   /**
-   * Updates all the fields of the cluster with the same id, except the creation time.
+   * Updates the settings of the cluster with the same id and the expected status:
+   * name, HDFS URI, Hive Thrift URI, HDFS nameservice and the update time.
    *
-   * @return true if the cluster was found and updated
+   * @return true if the cluster with the expected status was found and updated
    */
-  boolean update(ClusterInfo cluster);
+  boolean updateSettings(ClusterInfo cluster, ClusterStatus expectedStatus);
+
+  /**
+   * Changes the status of the cluster, if it has the expected status.
+   *
+   * @return true if the cluster with the expected status was found and updated
+   */
+  boolean updateStatus(
+      long id, ClusterStatus expectedStatus, ClusterStatus newStatus, Instant updateTime);
 }

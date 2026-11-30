@@ -83,7 +83,9 @@ public class SmartEngine extends AbstractService {
     smartPrincipalManager = new ThreadScopeSmartPrincipalManager(
         new AnonymousDefaultPrincipalProvider());
     services.add(statesManager);
-    auditService = new AuditService(serverContext.getMetaStore().userActivityDao());
+    auditService = new AuditService(
+        serverContext.getMetaStore().userActivityDao(),
+        serverContext.getMetaStore().transactionManager());
     cmdletManager = new CmdletManager(serverContext, auditService, smartPrincipalManager);
     services.add(cmdletManager);
     clusterNodesManager = new ClusterNodesManager(conf, cmdletManager);

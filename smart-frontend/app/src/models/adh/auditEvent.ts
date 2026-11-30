@@ -29,6 +29,7 @@ export enum AdhAuditOperation {
   Delete = 'DELETE',
   Start = 'START',
   Stop = 'STOP',
+  Update = 'UPDATE',
 }
 
 export enum AdhAuditEventResult {

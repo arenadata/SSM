@@ -43,7 +43,8 @@ public class TestReplicationPolicyLifecycleLogger extends TestDaoBase {
 
   @Before
   public void init() {
-    AuditService auditService = new AuditService(daoProvider.userActivityDao());
+    AuditService auditService = new AuditService(
+        daoProvider.userActivityDao(), metaStore.transactionManager());
     SmartPrincipalManager principalManager =
         new ThreadScopeSmartPrincipalManager(new AnonymousDefaultPrincipalProvider());
     auditSupport = new AuditEventsTestSupport(auditService);
@@ -96,12 +97,18 @@ public class TestReplicationPolicyLifecycleLogger extends TestDaoBase {
   }
 
   @Test
-  public void testUpdatePolicyIsNotAudited() throws Exception {
+  public void testUpdatePolicy() throws Exception {
     ReplicationPolicyInfo policy = policyManager.createPolicy(
         policy("sales", clusterId, "db1").build());
+    long id = policy.getId();
 
-    policyManager.updatePolicy(policy.getId(), policy.toBuilder().name("sales_v2").build());
+    policyManager.updatePolicy(id, policy.toBuilder().name("sales_v2").build());
+    assertThrows(IllegalArgumentException.class,
+        () -> policyManager.updatePolicy(id, policy.toBuilder().name(" ").build()));
 
-    auditSupport.assertEvents(REPLICATION_POLICY, policy.getId() + " CREATE SUCCESS");
+    auditSupport.assertEvents(REPLICATION_POLICY,
+        id + " CREATE SUCCESS",
+        id + " UPDATE SUCCESS",
+        id + " UPDATE FAILURE");
   }
 }

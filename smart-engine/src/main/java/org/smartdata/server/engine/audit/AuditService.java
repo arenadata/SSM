@@ -17,22 +17,33 @@
  */
 package org.smartdata.server.engine.audit;
 
+import org.smartdata.metastore.MetaStoreException;
 import org.smartdata.metastore.dao.SearchableService;
 import org.smartdata.metastore.dao.UserActivityDao;
 import org.smartdata.metastore.queries.sort.AuditSortField;
+import org.smartdata.metastore.transaction.TransactionQuery;
+import org.smartdata.metastore.transaction.TransactionRunner;
 import org.smartdata.model.audit.UserActivityEvent;
 import org.smartdata.model.request.AuditSearchRequest;
+import org.springframework.transaction.PlatformTransactionManager;
 
 public class AuditService extends
     SearchableService<AuditSearchRequest, UserActivityEvent, AuditSortField> {
   private final UserActivityDao userActivityDao;
+  private final TransactionRunner transactionRunner;
 
-  public AuditService(UserActivityDao userActivityDao) {
+  public AuditService(
+      UserActivityDao userActivityDao, PlatformTransactionManager transactionManager) {
     super(userActivityDao, "audit events");
     this.userActivityDao = userActivityDao;
+    this.transactionRunner = new TransactionRunner(transactionManager);
   }
 
   public void logEvent(UserActivityEvent event) {
     userActivityDao.insert(event);
+  }
+
+  public <T> T inTransaction(TransactionQuery<T> operation) throws MetaStoreException {
+    return transactionRunner.inTransaction(operation);
   }
 }

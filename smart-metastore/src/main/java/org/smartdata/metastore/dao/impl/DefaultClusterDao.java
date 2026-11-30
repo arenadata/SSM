@@ -25,6 +25,7 @@ import org.smartdata.model.ClusterInfo;
 import org.smartdata.model.ClusterStatus;
 import org.smartdata.model.request.ClusterSearchRequest;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import javax.sql.DataSource;
 
@@ -70,6 +71,19 @@ public class DefaultClusterDao
   }
 
   @Override
+  public Optional<ClusterInfo> getByIdForUpdate(long id) {
+    if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+      throw new IllegalStateException("Cluster can be locked only in the transaction");
+    }
+    return executeSingle(
+        selectAll()
+            .from(TABLE_NAME)
+            .where(equal(ID_FIELD, id))
+            .forUpdate()
+    );
+  }
+
+  @Override
   public long insert(ClusterInfo cluster) {
     return simpleJdbcInsert()
         .usingGeneratedKeyColumns(ID_FIELD)
@@ -78,10 +92,22 @@ public class DefaultClusterDao
   }
 
   @Override
-  public boolean update(ClusterInfo cluster) {
+  public boolean updateSettings(ClusterInfo cluster, ClusterStatus expectedStatus) {
     Map<String, Object> properties = toMap(cluster);
+    properties.remove(STATUS_FIELD);
     properties.remove(CREATE_TIME_FIELD);
-    return updateIncludingNulls(properties, ID_FIELD + " = ?", cluster.getId()) > 0;
+    return updateIncludingNulls(properties, ID_FIELD + " = ? AND " + STATUS_FIELD + " = ?",
+        cluster.getId(), expectedStatus.name()) > 0;
+  }
+
+  @Override
+  public boolean updateStatus(
+      long id, ClusterStatus expectedStatus, ClusterStatus newStatus, Instant updateTime) {
+    Map<String, Object> properties = new HashMap<>();
+    properties.put(STATUS_FIELD, newStatus.name());
+    properties.put(UPDATE_TIME_FIELD, updateTime.toEpochMilli());
+    return updateIncludingNulls(properties, ID_FIELD + " = ? AND " + STATUS_FIELD + " = ?",
+        id, expectedStatus.name()) > 0;
   }
 
   @Override

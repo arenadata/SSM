@@ -182,6 +182,19 @@ public class MetastoreQueryTest {
     assertQuery("filtersOnSameColumn", query, expectedParams);
   }
 
+  @Test
+  public void testSelectForUpdate() throws IOException {
+    MetastoreQuery query =
+        select("id", "status")
+            .from("tableName")
+            .where(equal("id", 1L))
+            .forUpdate()
+            .limit(1);
+
+    // the count query shouldn't lock the rows
+    assertQuery("selectForUpdate", query, Collections.singletonMap("id", 1L));
+  }
+
   private void assertQuery(
       String queryName, MetastoreQuery query, Map<String, Object> expectedParams)
       throws IOException {

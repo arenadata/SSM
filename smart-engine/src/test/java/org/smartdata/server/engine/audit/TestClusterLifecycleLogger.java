@@ -36,7 +36,8 @@ public class TestClusterLifecycleLogger extends TestDaoBase {
 
   @Before
   public void init() {
-    AuditService auditService = new AuditService(daoProvider.userActivityDao());
+    AuditService auditService = new AuditService(
+        daoProvider.userActivityDao(), metaStore.transactionManager());
     auditSupport = new AuditEventsTestSupport(auditService);
     clusterManager = new ClusterManager(daoProvider.clusterDao(), auditService,
         new ThreadScopeSmartPrincipalManager(new AnonymousDefaultPrincipalProvider()),
@@ -73,12 +74,17 @@ public class TestClusterLifecycleLogger extends TestDaoBase {
   }
 
   @Test
-  public void testUpdateClusterIsNotAudited() throws Exception {
+  public void testUpdateCluster() throws Exception {
     long id = clusterManager.createCluster(cluster("backup")).getId();
 
     clusterManager.updateCluster(id, cluster("backup_v2"));
+    assertThrows(IllegalArgumentException.class,
+        () -> clusterManager.updateCluster(id, cluster(" ")));
 
-    auditSupport.assertEvents(CLUSTER, id + " CREATE SUCCESS");
+    auditSupport.assertEvents(CLUSTER,
+        id + " CREATE SUCCESS",
+        id + " UPDATE SUCCESS",
+        id + " UPDATE FAILURE");
   }
 
   private static ClusterInfo cluster(String name) {

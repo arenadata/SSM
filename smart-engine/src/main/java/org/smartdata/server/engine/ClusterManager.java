@@ -52,6 +52,7 @@ import static org.smartdata.metastore.utils.MetaStoreUtils.logAndBuildMetastoreE
 import static org.smartdata.model.audit.UserActivityObject.CLUSTER;
 import static org.smartdata.model.audit.UserActivityOperation.CREATE;
 import static org.smartdata.model.audit.UserActivityOperation.DELETE;
+import static org.smartdata.model.audit.UserActivityOperation.UPDATE;
 
 /**
  * Manages the target clusters of the replication policies.
@@ -101,6 +102,17 @@ public class ClusterManager implements Auditable {
   }
 
   /**
+   * Fetches the cluster and locks it until the end of the current transaction,
+   * so that the cluster can't be modified or completed concurrently.
+   * Should be called in the transaction.
+   */
+  public ClusterInfo getClusterForUpdate(long id) throws IOException {
+    return executeDbOperation(
+        () -> clusterDao.getByIdForUpdate(id), "Error fetching cluster " + id)
+        .orElseThrow(() -> NotFoundException.forIdentifiableEntity("Cluster", id));
+  }
+
+  /**
    * Creates the cluster in the {@link ClusterStatus#ACTIVE} status.
    *
    * @param cluster cluster settings: name, HDFS URI, Hive Thrift URI and HDFS nameservice.
@@ -111,7 +123,7 @@ public class ClusterManager implements Auditable {
   }
 
   @ReturnsAuditId
-  @Audit(objectType = CLUSTER, operation = CREATE)
+  @Audit(objectType = CLUSTER, operation = CREATE, transactional = true)
   private long insertCluster(ClusterInfo cluster) throws IOException {
     Instant now = clock.instant();
     ClusterInfo newCluster = withValidatedSettings(
@@ -133,8 +145,11 @@ public class ClusterManager implements Auditable {
    * @param cluster new cluster settings: name, HDFS URI, Hive Thrift URI and HDFS nameservice.
    *                The rest of the fields are ignored.
    */
-  public ClusterInfo updateCluster(long id, ClusterInfo cluster) throws IOException {
-    ClusterInfo oldCluster = getCluster(id);
+  @Audit(objectType = CLUSTER, operation = UPDATE, transactional = true)
+  public ClusterInfo updateCluster(@AuditId long id, ClusterInfo cluster) throws IOException {
+    // the lock prevents concurrent completion of the cluster and changes of its policies,
+    // which are checked by the listeners
+    ClusterInfo oldCluster = getClusterForUpdate(id);
     if (oldCluster.getStatus() == ClusterStatus.COMPLETED) {
       throw new StateTransitionException("Completed cluster can't be updated: " + id);
     }
@@ -146,16 +161,23 @@ public class ClusterManager implements Auditable {
     for (ClusterListener listener : listeners) {
       listener.beforeClusterUpdate(oldCluster, updatedCluster);
     }
-    update(updatedCluster);
+
+    boolean updated = executeDbOperation(
+        () -> clusterDao.updateSettings(updatedCluster, ClusterStatus.ACTIVE),
+        "Error updating cluster " + id);
+    if (!updated) {
+      throw new StateTransitionException("Completed cluster can't be updated: " + id);
+    }
     return updatedCluster;
   }
 
   /**
    * Decommissions the cluster, after which it can't be used or modified anymore.
    */
-  @Audit(objectType = CLUSTER, operation = DELETE)
+  @Audit(objectType = CLUSTER, operation = DELETE, transactional = true)
   public void completeCluster(@AuditId long id) throws IOException {
-    ClusterInfo cluster = getCluster(id);
+    // the lock prevents creating new policies of the cluster until the completion is committed
+    ClusterInfo cluster = getClusterForUpdate(id);
     if (cluster.getStatus() == ClusterStatus.COMPLETED) {
       throw StateTransitionException.forCluster(cluster.getStatus(), ClusterStatus.COMPLETED);
     }
@@ -164,10 +186,13 @@ public class ClusterManager implements Auditable {
       listener.beforeClusterComplete(cluster);
     }
 
-    update(cluster.toBuilder()
-        .status(ClusterStatus.COMPLETED)
-        .updateTime(clock.instant())
-        .build());
+    boolean updated = executeDbOperation(
+        () -> clusterDao.updateStatus(
+            id, ClusterStatus.ACTIVE, ClusterStatus.COMPLETED, clock.instant()),
+        "Error completing cluster " + id);
+    if (!updated) {
+      throw StateTransitionException.forCluster(ClusterStatus.COMPLETED, ClusterStatus.COMPLETED);
+    }
   }
 
   @Override
@@ -178,14 +203,6 @@ public class ClusterManager implements Auditable {
   @Override
   public SmartPrincipalManager getPrincipalService() {
     return principalManager;
-  }
-
-  private void update(ClusterInfo cluster) throws IOException {
-    boolean updated = executeDbOperation(
-        () -> clusterDao.update(cluster), "Error updating cluster " + cluster.getId());
-    if (!updated) {
-      throw NotFoundException.forIdentifiableEntity("Cluster", cluster.getId());
-    }
   }
 
   private ClusterInfo withValidatedSettings(ClusterInfo target, ClusterInfo settings) {

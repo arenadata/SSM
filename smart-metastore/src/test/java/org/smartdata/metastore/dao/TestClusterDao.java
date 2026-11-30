@@ -21,6 +21,7 @@ import org.junit.Before;
 import org.junit.Test;
 import org.smartdata.metastore.TestDaoBase;
 import org.smartdata.metastore.queries.sort.ClusterSortField;
+import org.smartdata.metastore.transaction.TransactionRunner;
 import org.smartdata.model.ClusterInfo;
 import org.smartdata.model.ClusterStatus;
 import org.smartdata.model.request.ClusterSearchRequest;
@@ -75,51 +76,118 @@ public class TestClusterDao extends TestDaoBase {
   }
 
   @Test
-  public void testUpdate() {
+  public void testGetByIdForUpdate() throws Exception {
+    long id = clusterDao.insert(cluster("backup").build());
+
+    Optional<ClusterInfo> cluster = new TransactionRunner(metaStore.transactionManager())
+        .inTransaction(() -> clusterDao.getByIdForUpdate(id));
+    assertEquals(clusterDao.getById(id), cluster);
+  }
+
+  @Test
+  public void testGetByIdForUpdateOutsideTransaction() {
+    long id = clusterDao.insert(cluster("backup").build());
+
+    assertThrows(IllegalStateException.class, () -> clusterDao.getByIdForUpdate(id));
+  }
+
+  @Test
+  public void testUpdateSettings() {
     long id = clusterDao.insert(cluster("backup").build());
     long anotherId = clusterDao.insert(cluster("archive").build());
 
     ClusterInfo updatedCluster = cluster("backup_v2")
         .id(id)
-        .status(ClusterStatus.COMPLETED)
         .hdfsUri("hdfs://backup_v2")
         // optional fields should be unset
         .hiveThriftUri(null)
         .hdfsNameservice(null)
         .updateTime(Instant.ofEpochMilli(2000L))
         .build();
-    assertTrue(clusterDao.update(updatedCluster));
+    assertTrue(clusterDao.updateSettings(updatedCluster, ClusterStatus.ACTIVE));
 
     assertEquals(Optional.of(updatedCluster), clusterDao.getById(id));
     assertEquals("archive", clusterDao.getById(anotherId).map(ClusterInfo::getName).orElse(null));
   }
 
   @Test
-  public void testUpdateCreateTimeIsIgnored() {
+  public void testUpdateSettingsStatusAndCreateTimeAreIgnored() {
     long id = clusterDao.insert(cluster("backup").build());
 
     ClusterInfo updatedCluster = cluster("backup")
         .id(id)
+        .status(ClusterStatus.COMPLETED)
         .createTime(Instant.ofEpochMilli(5000L))
         .build();
-    assertTrue(clusterDao.update(updatedCluster));
+    assertTrue(clusterDao.updateSettings(updatedCluster, ClusterStatus.ACTIVE));
 
-    assertEquals(Optional.of(updatedCluster.toBuilder().createTime(CREATE_TIME).build()),
+    assertEquals(Optional.of(updatedCluster.toBuilder()
+            .status(ClusterStatus.ACTIVE)
+            .createTime(CREATE_TIME)
+            .build()),
         clusterDao.getById(id));
   }
 
   @Test
-  public void testUpdateNonExistentCluster() {
-    assertFalse(clusterDao.update(cluster("backup").id(1L).build()));
+  public void testUpdateSettingsWithUnexpectedStatus() {
+    ClusterInfo cluster = cluster("backup")
+        .status(ClusterStatus.COMPLETED)
+        .build();
+    long id = clusterDao.insert(cluster);
+
+    assertFalse(clusterDao.updateSettings(
+        cluster("backup_v2").id(id).build(), ClusterStatus.ACTIVE));
+
+    assertEquals(Optional.of(cluster.toBuilder().id(id).build()), clusterDao.getById(id));
   }
 
   @Test
-  public void testUpdateWithDuplicateName() {
+  public void testUpdateSettingsOfNonExistentCluster() {
+    assertFalse(clusterDao.updateSettings(cluster("backup").id(1L).build(), ClusterStatus.ACTIVE));
+  }
+
+  @Test
+  public void testUpdateSettingsWithDuplicateName() {
     clusterDao.insert(cluster("backup").build());
     long id = clusterDao.insert(cluster("archive").build());
 
     assertThrows(DuplicateKeyException.class,
-        () -> clusterDao.update(cluster("backup").id(id).build()));
+        () -> clusterDao.updateSettings(cluster("backup").id(id).build(), ClusterStatus.ACTIVE));
+  }
+
+  @Test
+  public void testUpdateStatus() {
+    ClusterInfo cluster = cluster("backup").build();
+    long id = clusterDao.insert(cluster);
+
+    assertTrue(clusterDao.updateStatus(id, ClusterStatus.ACTIVE, ClusterStatus.COMPLETED,
+        Instant.ofEpochMilli(2000L)));
+
+    assertEquals(Optional.of(cluster.toBuilder()
+            .id(id)
+            .status(ClusterStatus.COMPLETED)
+            .updateTime(Instant.ofEpochMilli(2000L))
+            .build()),
+        clusterDao.getById(id));
+  }
+
+  @Test
+  public void testUpdateStatusWithUnexpectedStatus() {
+    ClusterInfo cluster = cluster("backup")
+        .status(ClusterStatus.COMPLETED)
+        .build();
+    long id = clusterDao.insert(cluster);
+
+    assertFalse(clusterDao.updateStatus(id, ClusterStatus.ACTIVE, ClusterStatus.COMPLETED,
+        Instant.ofEpochMilli(2000L)));
+
+    assertEquals(Optional.of(cluster.toBuilder().id(id).build()), clusterDao.getById(id));
+  }
+
+  @Test
+  public void testUpdateStatusOfNonExistentCluster() {
+    assertFalse(clusterDao.updateStatus(1L, ClusterStatus.ACTIVE, ClusterStatus.COMPLETED,
+        Instant.ofEpochMilli(2000L)));
   }
 
   @Test

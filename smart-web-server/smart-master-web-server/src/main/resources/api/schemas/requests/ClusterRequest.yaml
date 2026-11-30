@@ -3,6 +3,7 @@ type: object
 properties:
   name:
     type: string
+    maxLength: 255
     description: Unique name of the cluster
   hdfsUri:
     type: string
@@ -14,6 +15,7 @@ properties:
   hdfsNameservice:
     type: string
     nullable: true
+    maxLength: 255
     description: |
       Nameservice of the cluster HDFS, which replaces the source HDFS nameservice
       in the replicated metadata. Required if `hiveThriftUri` is set

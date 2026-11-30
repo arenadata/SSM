@@ -63,7 +63,9 @@ class ReplicationPolicyValidator {
 
   /**
    * Validates and normalizes the policy settings: name, description, tags, source,
-   * target cluster, replication settings and schedule.
+   * target cluster, replication settings and schedule. Should be called in the transaction,
+   * since the target cluster is locked until its end to prevent concurrent changes of
+   * the cluster, e.g. its completion before the policy is saved.
    *
    * @return the target policy with the validated settings applied
    */
@@ -176,7 +178,7 @@ class ReplicationPolicyValidator {
       throw new IllegalArgumentException("Target cluster should be selected");
     }
 
-    ClusterInfo cluster = rejectIfNotFound(() -> clusterManager.getCluster(clusterId),
+    ClusterInfo cluster = rejectIfNotFound(() -> clusterManager.getClusterForUpdate(clusterId),
         "Target cluster not found: " + clusterId);
     if (cluster.getStatus() == ClusterStatus.COMPLETED) {
       throw new IllegalArgumentException(

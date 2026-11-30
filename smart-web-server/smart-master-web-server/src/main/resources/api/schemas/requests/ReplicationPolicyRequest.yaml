@@ -3,6 +3,7 @@ type: object
 properties:
   name:
     type: string
+    maxLength: 255
     description: Unique name of the policy
   description:
     type: string

@@ -23,11 +23,11 @@ import org.apache.hadoop.hive.metastore.api.Table;
 import org.apache.hadoop.hive.metastore.messaging.AlterTableMessage;
 import org.smartdata.hive.fetch.HiveEntity;
 import org.smartdata.hive.fetch.HiveNotificationEvent;
-import org.smartdata.hive.fetch.HiveOperation;
 import org.smartdata.hive.fetch.HmsEventStreamRecord;
 import org.smartdata.hive.fetch.HmsMessageDeserializers;
 import org.smartdata.hive.fetch.filter.HmsEventFilter;
 import org.smartdata.hive.snapshot.HiveNotificationEventFactory;
+import org.smartdata.model.HiveOperation;
 
 import java.util.Collections;
 import java.util.List;

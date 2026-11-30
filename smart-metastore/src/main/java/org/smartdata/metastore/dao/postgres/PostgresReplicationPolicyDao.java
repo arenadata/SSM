@@ -43,6 +43,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
@@ -50,6 +51,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static org.smartdata.metastore.queries.MetastoreQuery.select;
 import static org.smartdata.metastore.queries.MetastoreQuery.selectAll;
@@ -122,10 +124,21 @@ public class PostgresReplicationPolicyDao extends SearchableAbstractDao<
   }
 
   @Override
-  public boolean update(ReplicationPolicyInfo policy) {
+  public boolean updateSettings(
+      ReplicationPolicyInfo policy, Set<ReplicationPolicyStatus> expectedStatuses) {
     Map<String, Object> properties = toMap(policy);
+    properties.remove(STATUS_FIELD);
     properties.remove(CREATE_TIME_FIELD);
-    return updateIncludingNulls(properties, ID_FIELD + " = ?", policy.getId()) > 0;
+    return updateWithExpectedStatuses(properties, policy.getId(), expectedStatuses);
+  }
+
+  @Override
+  public boolean updateStatus(long id, Set<ReplicationPolicyStatus> expectedStatuses,
+      ReplicationPolicyStatus newStatus, Instant updateTime) {
+    Map<String, Object> properties = new HashMap<>();
+    properties.put(STATUS_FIELD, newStatus.name());
+    properties.put(UPDATE_TIME_FIELD, updateTime.toEpochMilli());
+    return updateWithExpectedStatuses(properties, id, expectedStatuses);
   }
 
   @Override
@@ -231,6 +244,21 @@ public class PostgresReplicationPolicyDao extends SearchableAbstractDao<
     return SourceTable.of(
         fullTableName.substring(0, separatorIndex),
         fullTableName.substring(separatorIndex + 1));
+  }
+
+  private boolean updateWithExpectedStatuses(Map<String, Object> properties,
+      long id, Set<ReplicationPolicyStatus> expectedStatuses) {
+    if (expectedStatuses.isEmpty()) {
+      return false;
+    }
+
+    String filter = ID_FIELD + " = ? AND " + STATUS_FIELD + " IN ("
+        + String.join(", ", Collections.nCopies(expectedStatuses.size(), "?")) + ")";
+    Object[] filterArguments = Stream.concat(
+            Stream.of(id),
+            expectedStatuses.stream().map(ReplicationPolicyStatus::name))
+        .toArray();
+    return updateIncludingNulls(properties, filter, filterArguments) > 0;
   }
 
   private Map<String, Object> toMap(ReplicationPolicyInfo policy) {
