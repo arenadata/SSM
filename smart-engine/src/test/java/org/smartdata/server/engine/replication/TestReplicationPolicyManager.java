@@ -219,6 +219,7 @@ public class TestReplicationPolicyManager extends TestDaoBase {
         .tables(Collections.singletonList(SourceTable.of("db1", "unknown")))
         .build()));
     assertInvalid(policy -> policy.source(source().tableNameRegex("sales_\"*").build()));
+    assertInvalid(policy -> policy.source(source().tableNameRegex("sales_'*").build()));
     assertInvalid(policy -> policy.source(source()
         .tables(Collections.singletonList(SourceTable.of("db1", "sales")))
         .tableNameRegex("sales_*")

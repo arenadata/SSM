@@ -7,7 +7,9 @@ properties:
     description: Unique name of the cluster
   hdfsUri:
     type: string
-    description: URI of the cluster HDFS, where the data is replicated
+    description: |
+      URI of the cluster HDFS, where the data is replicated, e.g. `hdfs://nameservice`.
+      Can't contain a path, since the data is replicated to the same paths on the target cluster
   hiveThriftUri:
     type: string
     nullable: true

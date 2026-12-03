@@ -24,21 +24,23 @@ import org.smartdata.model.HiveOperation;
 import org.smartdata.model.replication.MetadataReplicationSettings;
 import org.smartdata.model.replication.ReplicationSource;
 import org.smartdata.model.replication.SourceTable;
+import org.smartdata.server.engine.replication.rule.dsl.MatchesCondition;
 import org.smartdata.server.engine.replication.rule.dsl.OrCondition;
 import org.smartdata.server.engine.replication.rule.dsl.RuleAction;
 import org.smartdata.server.engine.replication.rule.dsl.RuleCondition;
 import org.smartdata.server.engine.replication.rule.dsl.RuleObjectType;
 import org.smartdata.server.engine.replication.rule.dsl.SsmRule;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static org.smartdata.server.engine.replication.rule.ReplicationRuleSupport.includedEvents;
 import static org.smartdata.server.engine.replication.rule.ReplicationRuleSupport.toTrigger;
-import static org.smartdata.server.engine.replication.rule.dsl.MatchesCondition.nameMatches;
 
 /**
  * Generates an hms-sync rule per source database, replicating either the whole database,
@@ -48,12 +50,11 @@ public class MetadataRuleGenerator implements RuleGenerator<MetadataRuleGenerati
 
   @Override
   public RuleGenerationResult generate(MetadataRuleGenerationRequest request) {
-    validateRequest(request);
-
     MetadataReplicationSettings settings = request.getSettings();
     if (!settings.isEnabled()) {
       return RuleGenerationResult.empty();
     }
+    validateRequest(request);
 
     List<GeneratedRule> rules = request.getSource().getDatabases().stream()
         .sorted()
@@ -73,14 +74,25 @@ public class MetadataRuleGenerator implements RuleGenerator<MetadataRuleGenerati
   }
 
   private RuleCondition buildCondition(ReplicationSource source, String dbName) {
-    Set<String> tables = selectedTables(source, dbName);
-    if (tables.isEmpty()) {
-      String tablePattern = Optional.ofNullable(source.getTableNameRegex()).orElse("*");
-      return nameMatches(dbName + "." + tablePattern);
+    Set<String> tablePatterns = selectedTables(source, dbName);
+    if (tablePatterns.isEmpty()) {
+      tablePatterns = Collections.singleton(
+          Optional.ofNullable(source.getTableNameRegex()).orElse("*"));
     }
-    return new OrCondition(tables.stream()
-        .map(table -> nameMatches(dbName + "." + table))
+    return new OrCondition(tablePatterns.stream()
+        .flatMap(tablePattern -> tableEntityPatterns(dbName + "." + tablePattern))
+        .map(MatchesCondition::nameMatches)
         .collect(Collectors.toList()));
+  }
+
+  /**
+   * Patterns of the table and its nested entities, e.g. partitions and constraints,
+   * whose events of the initial metastore snapshot are named {@code db.table.entity}.
+   */
+  private static Stream<String> tableEntityPatterns(String tablePattern) {
+    return tablePattern.endsWith("*")
+        ? Stream.of(tablePattern)
+        : Stream.of(tablePattern, tablePattern + ".*");
   }
 
   private RuleAction buildAction(MetadataRuleGenerationRequest request) {

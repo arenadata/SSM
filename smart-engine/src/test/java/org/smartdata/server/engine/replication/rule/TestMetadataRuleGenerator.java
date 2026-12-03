@@ -73,11 +73,13 @@ public class TestMetadataRuleGenerator {
 
     RuleGenerationResult result = generator.generate(request(source).build());
 
-    // database without selected tables is replicated entirely
+    // database without selected tables is replicated entirely,
+    // nested entities of the selected tables, e.g. partitions, are also replicated
     assertRules(result,
-        "hms: name matches \"db1.sales\" "
+        "hms: name matches \"db1.sales\" or name matches \"db1.sales.*\" "
             + "| hms-sync -dest thrift://backup:9083 -nameservice_rename \"ns1 ns2\"",
-        "hms: name matches \"db2.clients\" or name matches \"db2.orders\" "
+        "hms: name matches \"db2.clients\" or name matches \"db2.clients.*\" "
+            + "or name matches \"db2.orders\" or name matches \"db2.orders.*\" "
             + "| hms-sync -dest thrift://backup:9083 -nameservice_rename \"ns1 ns2\"",
         "hms: name matches \"db3.*\" "
             + "| hms-sync -dest thrift://backup:9083 -nameservice_rename \"ns1 ns2\"");
@@ -149,6 +151,30 @@ public class TestMetadataRuleGenerator {
             + "| hms-sync -dest thrift://backup:9083 -nameservice_rename \"ns1 ns2\"",
         "hms: name matches \"db2.sales_*\" "
             + "| hms-sync -dest thrift://backup:9083 -nameservice_rename \"ns1 ns2\"");
+  }
+
+  @Test
+  public void testReplicateTablesMatchingPatternWithoutTrailingWildcard() throws Exception {
+    ReplicationSource source = databases("db1").toBuilder()
+        .tableNameRegex("sales_202?")
+        .build();
+
+    RuleGenerationResult result = generator.generate(request(source).build());
+
+    assertRules(result,
+        "hms: name matches \"db1.sales_202?\" or name matches \"db1.sales_202?.*\" "
+            + "| hms-sync -dest thrift://backup:9083 -nameservice_rename \"ns1 ns2\"");
+  }
+
+  @Test
+  public void testDisabledReplicationDoesNotRequireTargetHive() {
+    RuleGenerationResult result = generator.generate(request(databases("db1"))
+        .settings(MetadataReplicationSettings.builder().enabled(false).build())
+        .targetCluster(targetCluster().hiveThriftUri(null).hdfsNameservice(null).build())
+        .sourceNameservice(null)
+        .build());
+
+    assertEquals(RuleGenerationResult.empty(), result);
   }
 
   @Test

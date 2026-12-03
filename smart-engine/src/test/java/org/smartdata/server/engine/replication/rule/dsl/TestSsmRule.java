@@ -57,6 +57,7 @@ public class TestSsmRule {
             new OrCondition(List.of(nameMatches("db1.b"), nameMatches("db1.c")))))
             .render());
     assertThrows(IllegalArgumentException.class, () -> pathMatches("/data/\"quoted\"/*"));
+    assertThrows(IllegalArgumentException.class, () -> pathMatches("/data/'quoted'/*"));
   }
 
   @Test

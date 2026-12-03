@@ -18,6 +18,7 @@
 package org.smartdata.server.engine.replication.rule.dsl;
 
 import lombok.Value;
+import org.apache.commons.lang3.StringUtils;
 
 /**
  * Glob pattern match of the object property: {@code <property> matches "<pattern>"}.
@@ -28,8 +29,9 @@ public class MatchesCondition implements RuleCondition {
   String pattern;
 
   public MatchesCondition(String property, String pattern) {
-    // string literals of the rule DSL don't support escaping
-    if (pattern.contains("\"")) {
+    // string literals of the rule DSL don't support escaping and
+    // are inserted into the single-quoted string literals of the SQL queries as is
+    if (StringUtils.containsAny(pattern, '"', '\'')) {
       throw new IllegalArgumentException("Rule pattern can't contain quotes: " + pattern);
     }
     this.property = property;

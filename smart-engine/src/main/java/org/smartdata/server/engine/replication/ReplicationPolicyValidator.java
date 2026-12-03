@@ -138,8 +138,9 @@ class ReplicationPolicyValidator {
         throw new IllegalArgumentException(
             "Either exact source tables or the table name pattern should be specified");
       }
-      // the glob pattern is used in the string literals of the rules, which can't be escaped
-      if (tableNameRegex.contains("\"")) {
+      // the glob pattern is used in the string literals of the rules and SQL queries,
+      // which can't be escaped
+      if (StringUtils.containsAny(tableNameRegex, '"', '\'')) {
         throw new IllegalArgumentException(
             "Table name pattern can't contain quotes: " + tableNameRegex);
       }

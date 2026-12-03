@@ -51,7 +51,10 @@ public class StringUtil {
   }
 
   public static String ssmPatternToSqlLike(String str) {
-    return str.replace("*", "%")
+    return str.replace("\\", "\\\\")
+        .replace("%", "\\%")
+        .replace("_", "\\_")
+        .replace("*", "%")
         .replace("?", "_");
   }
 
