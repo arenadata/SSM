@@ -46,8 +46,14 @@ public class TestReplicationRuleGenerator {
             + "| hms-sync -dest thrift://backup:9083 -nameservice_rename \"ns1 ns2\"",
         "file: path matches \"/external/sales/*\" "
             + "| sync -dest hdfs://ns2/external/sales/ -preserve owner,group,permissions",
+        "file: path matches \"/external/sales\" "
+            + "| sync -dest hdfs://ns2/external/ -preserve owner,group,permissions "
+            + "-include DELETE,RENAME,METADATA",
         "file: path matches \"/warehouse/db1.db/*\" "
-            + "| sync -dest hdfs://ns2/warehouse/db1.db/ -preserve owner,group,permissions");
+            + "| sync -dest hdfs://ns2/warehouse/db1.db/ -preserve owner,group,permissions",
+        "file: path matches \"/warehouse/db1.db\" "
+            + "| sync -dest hdfs://ns2/warehouse/ -preserve owner,group,permissions "
+            + "-include DELETE,RENAME,METADATA");
   }
 
   @Test

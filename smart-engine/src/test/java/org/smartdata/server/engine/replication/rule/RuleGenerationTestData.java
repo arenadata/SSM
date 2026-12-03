@@ -22,8 +22,6 @@ import org.smartdata.model.replication.ReplicationSource;
 import org.smartdata.model.replication.SourceTable;
 
 import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.List;
 
 final class RuleGenerationTestData {
@@ -53,10 +51,8 @@ final class RuleGenerationTestData {
         .build();
   }
 
-  /** Time point in the server time zone, in which the rule time points are rendered. */
+  /** Time point in UTC, in which the rule time points are rendered. */
   static Instant timePoint(String dateTime) {
-    return LocalDateTime.parse(dateTime.replace(' ', 'T'))
-        .atZone(ZoneId.systemDefault())
-        .toInstant();
+    return Instant.parse(dateTime.replace(' ', 'T') + "Z");
   }
 }

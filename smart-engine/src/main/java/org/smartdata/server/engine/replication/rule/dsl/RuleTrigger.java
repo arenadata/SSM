@@ -18,19 +18,25 @@
 package org.smartdata.server.engine.replication.rule.dsl;
 
 import java.time.Instant;
-import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
+import java.time.temporal.ChronoField;
 
 /**
  * Trigger part of the rule, defining when the rule is checked.
  */
 public interface RuleTrigger {
   /**
-   * Time points are parsed in the server time zone,
-   * see {@code SmartRuleVisitTranslator#visitTpeTimeConst}.
+   * Time points are rendered in UTC with the explicit offset and milliseconds, so they
+   * don't depend on the server time zone, see {@code SmartRuleVisitTranslator#pharseConstTimePoint}.
    */
-  DateTimeFormatter TIME_POINT_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
-      .withZone(ZoneId.systemDefault());
+  DateTimeFormatter TIME_POINT_FORMATTER = new DateTimeFormatterBuilder()
+      .appendPattern("yyyy-MM-dd HH:mm:ss")
+      .appendFraction(ChronoField.MILLI_OF_SECOND, 0, 3, true)
+      .appendOffset("+HH:MM", "Z")
+      .toFormatter()
+      .withZone(ZoneOffset.UTC);
 
   String render();
 

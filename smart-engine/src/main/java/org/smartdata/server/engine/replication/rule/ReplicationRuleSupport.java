@@ -58,9 +58,13 @@ final class ReplicationRuleSupport {
     if (CollectionUtils.isEmpty(events) || events.containsAll(allEvents)) {
       return Optional.empty();
     }
-    return Optional.of(events.stream()
+    return Optional.of(renderEvents(events));
+  }
+
+  static <EnumT extends Enum<EnumT>> String renderEvents(Set<EnumT> events) {
+    return events.stream()
         .sorted()
         .map(Enum::name)
-        .collect(Collectors.joining(",")));
+        .collect(Collectors.joining(","));
   }
 }

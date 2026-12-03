@@ -18,12 +18,15 @@
 package org.smartdata.server.engine.replication.rule.dsl;
 
 import org.junit.Test;
+import org.smartdata.conf.SmartConf;
+import org.smartdata.model.rule.TimeBasedScheduleInfo;
+import org.smartdata.rule.parser.SmartRuleStringParser;
+import org.smartdata.rule.parser.TranslationContext;
 
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.util.List;
+import java.util.TimeZone;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
@@ -38,14 +41,42 @@ public class TestSsmRule {
   public void testRenderTriggers() {
     assertEquals("every 300s",
         new EveryTrigger(Duration.ofMinutes(5), null, null).render());
-    assertEquals("every 300s from \"2026-10-21 10:00:00\"",
+    assertEquals("every 300s from \"2026-10-21 10:00:00Z\"",
         new EveryTrigger(Duration.ofMinutes(5), START, null).render());
-    assertEquals("every 300s from \"2026-10-21 10:00:00\" to \"2026-10-22 10:00:00\"",
+    assertEquals("every 300s from \"2026-10-21 10:00:00Z\" to \"2026-10-22 10:00:00Z\"",
         new EveryTrigger(Duration.ofMinutes(5), START, END).render());
-    assertEquals("every 300s from now to \"2026-10-22 10:00:00\"",
+    assertEquals("every 300s from now to \"2026-10-22 10:00:00Z\"",
         new EveryTrigger(Duration.ofMinutes(5), null, END).render());
-    assertEquals("at \"2026-10-21 10:00:00\"", new AtTrigger(START).render());
+    assertEquals("at \"2026-10-21 10:00:00Z\"", new AtTrigger(START).render());
     assertEquals("at now", new AtTrigger(null).render());
+    assertEquals("at \"2026-10-21 10:00:00.25Z\"",
+        new AtTrigger(START.plusNanos(250_000_999)).render());
+  }
+
+  @Test
+  public void testRenderedTimePointsAreParsedRegardlessOfServerTimeZone() throws Exception {
+    Instant start = START.plusMillis(250);
+    TimeZone defaultTimeZone = TimeZone.getDefault();
+    try {
+      TimeZone.setDefault(TimeZone.getTimeZone("Asia/Tokyo"));
+
+      String rule = SsmRule.builder()
+          .objectType(RuleObjectType.FILE)
+          .trigger(new EveryTrigger(Duration.ofMinutes(5), start, END))
+          .condition(pathMatches("/data/*"))
+          .action(RuleAction.action("cache"))
+          .build()
+          .render();
+      TimeBasedScheduleInfo schedule = new SmartRuleStringParser(
+          rule, new TranslationContext(1, System.currentTimeMillis()), new SmartConf())
+          .translate()
+          .getScheduleInfo();
+
+      assertEquals(start.toEpochMilli(), schedule.getStartTime());
+      assertEquals(END.toEpochMilli(), schedule.getEndTime());
+    } finally {
+      TimeZone.setDefault(defaultTimeZone);
+    }
   }
 
   @Test
@@ -84,6 +115,6 @@ public class TestSsmRule {
   }
 
   private static Instant timePoint(String dateTime) {
-    return LocalDateTime.parse(dateTime).atZone(ZoneId.systemDefault()).toInstant();
+    return Instant.parse(dateTime + "Z");
   }
 }

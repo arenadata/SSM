@@ -51,13 +51,21 @@ public class TestDataRuleGenerator {
     RuleGenerationResult result = generator.generate(
         request("/warehouse/db1.db/", "/external/clients").build());
 
-    // roots are sorted and normalized
+    // roots are sorted and normalized, the root directory itself is synced
+    // by the separate rule with the parent directory as the sync source
     assertRules(result,
         "file: path matches \"/external/clients/*\" "
             + "| sync -dest hdfs://ns2/external/clients/ -preserve owner,group,permissions",
+        "file: path matches \"/external/clients\" "
+            + "| sync -dest hdfs://ns2/external/ -preserve owner,group,permissions "
+            + "-include DELETE,RENAME,METADATA",
         "file: path matches \"/warehouse/db1.db/*\" "
-            + "| sync -dest hdfs://ns2/warehouse/db1.db/ -preserve owner,group,permissions");
-    assertEquals(List.of("/external/clients/", "/warehouse/db1.db/"),
+            + "| sync -dest hdfs://ns2/warehouse/db1.db/ -preserve owner,group,permissions",
+        "file: path matches \"/warehouse/db1.db\" "
+            + "| sync -dest hdfs://ns2/warehouse/ -preserve owner,group,permissions "
+            + "-include DELETE,RENAME,METADATA");
+    assertEquals(List.of("/external/clients/", "/external/clients/",
+            "/warehouse/db1.db/", "/warehouse/db1.db/"),
         result.getRules().stream()
             .map(GeneratedRule::getSource)
             .collect(Collectors.toList()));
@@ -83,13 +91,17 @@ public class TestDataRuleGenerator {
             .intervalSeconds(3600L)
             .startTime(timePoint("2026-10-21 10:00:00"))
             .build())
-        .targetCluster(targetCluster().hdfsUri("hdfs://ns2/backup/").build())
+        .targetCluster(targetCluster().hdfsUri("hdfs://ns2/").build())
         .build());
 
+    // only the selected events of the root directory itself are replicated
     assertRules(result,
-        "file: every 3600s from \"2026-10-21 10:00:00\" | path matches \"/warehouse/db2.db/*\" "
-            + "| sync -dest hdfs://ns2/backup/warehouse/db2.db/ "
-            + "-preserve owner,modification-time -include CREATE,DELETE");
+        "file: every 3600s from \"2026-10-21 10:00:00Z\" | path matches \"/warehouse/db2.db/*\" "
+            + "| sync -dest hdfs://ns2/warehouse/db2.db/ "
+            + "-preserve owner,modification-time -include CREATE,DELETE",
+        "file: every 3600s from \"2026-10-21 10:00:00Z\" | path matches \"/warehouse/db2.db\" "
+            + "| sync -dest hdfs://ns2/warehouse/ "
+            + "-preserve owner,modification-time -include DELETE");
   }
 
   @Test
@@ -100,8 +112,12 @@ public class TestDataRuleGenerator {
           .settings(DataReplicationSettings.builder().enabled(true).events(events).build())
           .build());
 
-      assertRules(result, "file: path matches \"/warehouse/db2.db/*\" "
-          + "| sync -dest hdfs://ns2/warehouse/db2.db/ -preserve owner,group,permissions");
+      assertRules(result,
+          "file: path matches \"/warehouse/db2.db/*\" "
+              + "| sync -dest hdfs://ns2/warehouse/db2.db/ -preserve owner,group,permissions",
+          "file: path matches \"/warehouse/db2.db\" "
+              + "| sync -dest hdfs://ns2/warehouse/ -preserve owner,group,permissions "
+              + "-include DELETE,RENAME,METADATA");
     }
   }
 
@@ -114,8 +130,29 @@ public class TestDataRuleGenerator {
             .build())
         .build());
 
-    assertRules(result, "file: path matches \"/warehouse/db2.db/*\" "
-        + "| sync -dest hdfs://ns2/warehouse/db2.db/ -preserve none");
+    assertRules(result,
+        "file: path matches \"/warehouse/db2.db/*\" "
+            + "| sync -dest hdfs://ns2/warehouse/db2.db/ -preserve none",
+        "file: path matches \"/warehouse/db2.db\" "
+            + "| sync -dest hdfs://ns2/warehouse/ -preserve none -include DELETE,RENAME,METADATA");
+  }
+
+  @Test
+  public void testRootDirectoryWithoutItsEvents() throws Exception {
+    RuleGenerationResult result = generator.generate(request("/warehouse/db2.db/", "/")
+        .settings(DataReplicationSettings.builder()
+            .enabled(true)
+            .events(EnumSet.of(FileDiffType.CREATE, FileDiffType.APPEND))
+            .build())
+        .build());
+
+    // file system root can't be synced by the parent directory
+    assertRules(result,
+        "file: path matches \"/*\" "
+            + "| sync -dest hdfs://ns2/ -preserve owner,group,permissions -include CREATE,APPEND",
+        "file: path matches \"/warehouse/db2.db/*\" "
+            + "| sync -dest hdfs://ns2/warehouse/db2.db/ -preserve owner,group,permissions "
+            + "-include CREATE,APPEND");
   }
 
   private static DataRuleGenerationRequest.Builder request(String... roots) {

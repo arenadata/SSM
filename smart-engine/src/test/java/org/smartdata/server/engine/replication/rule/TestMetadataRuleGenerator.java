@@ -101,7 +101,7 @@ public class TestMetadataRuleGenerator {
         .build());
 
     assertRules(result,
-        "hms: every 600s from \"2026-10-21 10:00:00\" to \"2026-10-22 10:00:00\" "
+        "hms: every 600s from \"2026-10-21 10:00:00Z\" to \"2026-10-22 10:00:00Z\" "
             + "| name matches \"db1.*\" "
             + "| hms-sync -dest thrift://backup:9083 -cascade "
             + "-nameservice_rename \"ns1 ns2\" -include CREATE,DROP");

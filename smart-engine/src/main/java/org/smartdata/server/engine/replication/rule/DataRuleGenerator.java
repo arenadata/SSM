@@ -33,18 +33,24 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static org.smartdata.server.engine.replication.rule.ReplicationRuleSupport.includedEvents;
+import static org.smartdata.server.engine.replication.rule.ReplicationRuleSupport.renderEvents;
 import static org.smartdata.server.engine.replication.rule.ReplicationRuleSupport.toTrigger;
 import static org.smartdata.server.engine.replication.rule.dsl.MatchesCondition.pathMatches;
 
 /**
- * Generates a sync rule per root directory of the replication source,
- * merged from the locations of the selected Hive entities.
+ * Generates sync rules per root directory of the replication source,
+ * merged from the locations of the selected Hive entities: the rule for
+ * the root directory contents and the rule for the root directory itself.
  */
 public class DataRuleGenerator implements RuleGenerator<DataRuleGenerationRequest> {
   static final Set<PreserveAttribute> DEFAULT_PRESERVED_ATTRIBUTES =
       EnumSet.of(PreserveAttribute.OWNER, PreserveAttribute.GROUP, PreserveAttribute.PERMISSIONS);
+  /** Events of the root directory itself, replicated by the separate rule. */
+  static final Set<FileDiffType> ROOT_DIRECTORY_EVENTS =
+      EnumSet.of(FileDiffType.DELETE, FileDiffType.RENAME, FileDiffType.METADATA);
 
   @Override
   public RuleGenerationResult generate(DataRuleGenerationRequest request) {
@@ -54,7 +60,9 @@ public class DataRuleGenerator implements RuleGenerator<DataRuleGenerationReques
     }
 
     List<GeneratedRule> rules = normalizeRoots(request.getRoots()).stream()
-        .map(root -> buildRule(request, root))
+        .flatMap(root -> Stream.concat(
+            Stream.of(buildRule(request, root)),
+            buildRootDirectoryRule(request, root).stream()))
         .collect(Collectors.toList());
     return new RuleGenerationResult(rules);
   }
@@ -64,9 +72,42 @@ public class DataRuleGenerator implements RuleGenerator<DataRuleGenerationReques
         .objectType(RuleObjectType.FILE)
         .trigger(toTrigger(request.getSchedule()))
         .condition(pathMatches(root + "*"))
-        .action(buildAction(request, root))
+        .action(buildAction(request, root, includedEvents(
+            request.getSettings().getEvents(), FileDiffType.FILTERABLE_DIFF_TYPES)))
         .build();
     return new GeneratedRule(ReplicationRuleType.DATA, root, rule);
+  }
+
+  /**
+   * Builds the rule for the root directory itself, e.g. to replicate its recursive deletion,
+   * which isn't matched by the rule for its contents. The parent directory is the sync
+   * source of the rule, since it's the base directory of the root directory path.
+   * Only the root directory events are included, so the parent directory isn't synced.
+   */
+  private Optional<GeneratedRule> buildRootDirectoryRule(
+      DataRuleGenerationRequest request, String root) {
+    String rootDirectory = Strings.CS.removeEnd(root, "/");
+    Set<FileDiffType> events = rootDirectoryEvents(request.getSettings().getEvents());
+    if (rootDirectory.isEmpty() || events.isEmpty()) {
+      return Optional.empty();
+    }
+
+    SsmRule rule = SsmRule.builder()
+        .objectType(RuleObjectType.FILE)
+        .trigger(toTrigger(request.getSchedule()))
+        .condition(pathMatches(rootDirectory))
+        .action(buildAction(request, PathUtil.getBaseDir(rootDirectory),
+            Optional.of(renderEvents(events))))
+        .build();
+    return Optional.of(new GeneratedRule(ReplicationRuleType.DATA, root, rule));
+  }
+
+  private static Set<FileDiffType> rootDirectoryEvents(Set<FileDiffType> events) {
+    Set<FileDiffType> rootDirectoryEvents = EnumSet.copyOf(ROOT_DIRECTORY_EVENTS);
+    if (events != null && !events.isEmpty()) {
+      rootDirectoryEvents.retainAll(events);
+    }
+    return rootDirectoryEvents;
   }
 
   /**
@@ -82,14 +123,13 @@ public class DataRuleGenerator implements RuleGenerator<DataRuleGenerationReques
         .collect(Collectors.toList());
   }
 
-  private RuleAction buildAction(DataRuleGenerationRequest request, String root) {
+  private RuleAction buildAction(
+      DataRuleGenerationRequest request, String sourceDirectory, Optional<String> events) {
     String targetHdfsUri = Strings.CI.removeEnd(request.getTargetCluster().getHdfsUri(), "/");
     RuleAction action = RuleAction.action(SyncAction.NAME)
-        .arg(SyncAction.DEST, targetHdfsUri + root)
+        .arg(SyncAction.DEST, targetHdfsUri + sourceDirectory)
         .arg(SyncAction.PRESERVE, renderPreservedAttributes(request.getSettings()));
-
-    includedEvents(request.getSettings().getEvents(), FileDiffType.FILTERABLE_DIFF_TYPES)
-        .ifPresent(events -> action.arg(SyncAction.INCLUDE, events));
+    events.ifPresent(includedEvents -> action.arg(SyncAction.INCLUDE, includedEvents));
     return action;
   }
 
