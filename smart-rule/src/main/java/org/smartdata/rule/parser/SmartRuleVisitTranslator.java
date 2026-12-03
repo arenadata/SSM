@@ -37,10 +37,18 @@ import org.smartdata.utils.StringUtil;
 import java.io.IOException;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
+import java.time.DateTimeException;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
+import java.time.temporal.ChronoField;
+import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Date;
 import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.List;
@@ -53,6 +61,19 @@ import static org.smartdata.utils.StringUtil.ssmPatternToSqlLike;
 
 /** Convert SSM parse tree into internal representation. */
 public class SmartRuleVisitTranslator extends SmartRuleBaseVisitor<TreeNode> {
+  private static final Pattern PRECISE_TIME_POINT_SUFFIX =
+      Pattern.compile("(\\.[0-9]+|Z|[+-][0-9]{2}:[0-9]{2})$");
+  private static final DateTimeFormatter PRECISE_TIME_POINT_FORMATTER =
+      new DateTimeFormatterBuilder()
+          .appendPattern("yyyy-MM-dd HH:mm:ss")
+          .optionalStart()
+          .appendFraction(ChronoField.NANO_OF_SECOND, 1, 9, true)
+          .optionalEnd()
+          .optionalStart()
+          .appendOffset("+HH:MM", "Z")
+          .optionalEnd()
+          .toFormatter();
+
   private final Map<String, SmartObject> objects;
   private final List<String> pathCheckGlob;
   private final TranslationContext transCtx;
@@ -645,16 +666,36 @@ public class SmartRuleVisitTranslator extends SmartRuleBaseVisitor<TreeNode> {
   }
 
   public TreeNode pharseConstTimePoint(String str) {
+    long timestamp = PRECISE_TIME_POINT_SUFFIX.matcher(str).find()
+        ? parsePreciseTimePoint(str)
+        : parseTimePoint(str);
+    return new ValueNode(new VisitResult(ValueType.TIMEPOINT, timestamp));
+  }
+
+  private static long parseTimePoint(String str) {
     SimpleDateFormat ft = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
-    TreeNode result;
-    Date date;
     try {
-      date = ft.parse(str);
-      result = new ValueNode(new VisitResult(ValueType.TIMEPOINT, date.getTime()));
+      return ft.parse(str).getTime();
     } catch (ParseException e) {
       throw new RuleParserException("Invalid time point string '" + str + "'");
     }
-    return result;
+  }
+
+  /**
+   * Parses the time point with the fraction of second and/or the UTC offset.
+   * Time point without the offset is parsed in the server time zone.
+   */
+  private static long parsePreciseTimePoint(String str) {
+    try {
+      TemporalAccessor timePoint =
+          PRECISE_TIME_POINT_FORMATTER.parse(str.trim().replaceAll(" +", " "));
+      Instant instant = timePoint.isSupported(ChronoField.OFFSET_SECONDS)
+          ? OffsetDateTime.from(timePoint).toInstant()
+          : LocalDateTime.from(timePoint).atZone(ZoneId.systemDefault()).toInstant();
+      return instant.toEpochMilli();
+    } catch (DateTimeException e) {
+      throw new RuleParserException("Invalid time point string '" + str + "'");
+    }
   }
 
   private void setDefaultTimeBasedScheduleInfo() {

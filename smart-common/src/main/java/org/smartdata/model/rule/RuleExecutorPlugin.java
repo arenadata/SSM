@@ -43,6 +43,17 @@ public interface RuleExecutorPlugin {
   boolean preExecution(RuleInfo ruleInfo, RuleTranslationResult tResult);
 
   /**
+   * Called before the execution of the one-shot rule, which is finished after it.
+   * The execution is postponed to the next rule check until all the plugins are ready,
+   * e.g. the data to process is prepared.
+   *
+   * @return true if the rule can be executed now
+   */
+  default boolean isReadyForOneShotExecution(RuleInfo ruleInfo, RuleTranslationResult tResult) {
+    return true;
+  }
+
+  /**
    * Called after rule condition checked.
    *
    * @param objects the result of checking rule condition.

@@ -21,6 +21,7 @@ import lombok.Data;
 import org.smartdata.rule.parser.ValueType;
 
 import java.util.List;
+import java.util.regex.Matcher;
 
 /**
  * Property of SSM object.
@@ -100,7 +101,7 @@ public class Property {
             v = null;  // TODO: throw exception
         }
         if (v != null) {
-          ret = ret.replaceAll("\\$" + i, v);
+          ret = ret.replaceAll("\\$" + i, Matcher.quoteReplacement(v));
         }
       }
     }

@@ -68,6 +68,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import static org.smartdata.conf.SmartConfKeys.SMART_ACTION_COPY_THROTTLE_MB_DEFAULT;
@@ -120,6 +121,9 @@ public class CopyScheduler extends ActionSchedulerService {
   private final Map<Long, Integer> fileDiffFailedTimes;
   // BaseSync queue
   private final Map<String, String> initialSyncQueue;
+  // ids of the base sync diffs, whose files are still in the initial sync queue
+  // or whose file diffs aren't merged into the file chains yet
+  private final Set<Long> runningInitialSyncs;
   // Check interval of executorService
   private final long checkInterval;
   // Cache of the file_diff
@@ -152,6 +156,7 @@ public class CopyScheduler extends ActionSchedulerService {
     this.fileDiffChains = new ConcurrentHashMap<>();
     this.fileDiffFailedTimes = new ConcurrentHashMap<>();
     this.initialSyncQueue = new ConcurrentHashMap<>();
+    this.runningInitialSyncs = ConcurrentHashMap.newKeySet();
     this.executorService = Executors.newScheduledThreadPool(2);
     this.fileDiffCache = new ConcurrentHashMap<>();
     this.fileDiffsToTerminate = new ConcurrentLinkedQueue<>();
@@ -280,9 +285,7 @@ public class CopyScheduler extends ActionSchedulerService {
       case RENAME:
         action.setActionType("rename");
         action.getArgs().put(HdfsAction.FILE_PATH, destPath);
-        // TODO scope check
-        String remoteDest = getDest(fileDiff);
-        action.getArgs().put("-dest", remoteDest.replaceFirst(srcDir, destDir));
+        action.getArgs().put("-dest", toTargetPath(getDest(fileDiff), srcDir, destDir));
         fileDiff.getParameters().remove("-dest");
         break;
       case METADATA:
@@ -304,6 +307,35 @@ public class CopyScheduler extends ActionSchedulerService {
   @Override
   public List<String> getSupportedActions() {
     return SUPPORTED_ACTIONS;
+  }
+
+  /**
+   * Maps the source path to the target cluster. The path outside the source directory,
+   * e.g. the destination of the rename between the directories of different sync rules,
+   * is mapped by the sync rule covering it, which replicates to the same target cluster.
+   * If there is no such rule, the path isn't mapped and the action using it fails.
+   */
+  String toTargetPath(String path, String srcDir, String destDir) {
+    if (path.startsWith(srcDir)) {
+      return path.replaceFirst(srcDir, destDir);
+    }
+    URI targetCluster = new Path(destDir).toUri();
+    try {
+      return metaStore.listAllBackUpInfo().stream()
+          .filter(info -> Pattern.matches(info.getSrcPattern(), path))
+          .filter(info -> isSameCluster(targetCluster, new Path(info.getDest()).toUri()))
+          .findFirst()
+          .map(info -> path.replaceFirst(info.getSrc(), info.getDest()))
+          .orElse(path);
+    } catch (MetaStoreException e) {
+      LOG.error("Error mapping path {} to the target cluster", path, e);
+      return path;
+    }
+  }
+
+  private static boolean isSameCluster(URI lhs, URI rhs) {
+    return Objects.equals(lhs.getScheme(), rhs.getScheme())
+        && Objects.equals(lhs.getAuthority(), rhs.getAuthority());
   }
 
   private boolean isFileLocked(String path) {
@@ -496,7 +528,9 @@ public class CopyScheduler extends ActionSchedulerService {
     return fileStatuses;
   }
 
-  private void initialSync(String srcDir, String destDir) throws MetaStoreException {
+  private void initialSync(long baseSyncId, String srcDir, String destDir)
+      throws MetaStoreException {
+    runningInitialSyncs.add(baseSyncId);
     List<FileInfo> srcFiles = metaStore.getFilesByPrefix(srcDir);
     LOG.info("Directory initial sync {} files", srcFiles.size());
 
@@ -534,6 +568,20 @@ public class CopyScheduler extends ActionSchedulerService {
       initialSyncQueue.put(src, dest);
     }
     runBatchInitialSync();
+  }
+
+  /**
+   * Marks the base sync diffs as applied, once the diffs of all the initially synced files
+   * are merged into the file chains, so their actions can be scheduled.
+   */
+  private void applyInitialSyncs() throws MetaStoreException {
+    if (runningInitialSyncs.isEmpty()) {
+      return;
+    }
+    List<Long> baseSyncIds = new ArrayList<>(runningInitialSyncs);
+    metaStore.batchUpdateFileDiff(baseSyncIds, APPLIED);
+    baseSyncIds.forEach(id -> updateFileDiffArchive(id, APPLIED));
+    runningInitialSyncs.removeAll(baseSyncIds);
   }
 
   private void mergePendingDiffs(String src) throws MetaStoreException {
@@ -724,14 +772,21 @@ public class CopyScheduler extends ActionSchedulerService {
       try {
         pushCacheToDB();
         List<FileDiff> pendingDiffs = metaStore.getPendingDiff();
-        processPendingDiffs(pendingDiffs);
+        if (processPendingDiffs(pendingDiffs) && initialSyncQueue.isEmpty()) {
+          applyInitialSyncs();
+        }
         removeDiffsToTerminate();
       } catch (Exception e) {
         LOG.error("Sync fileDiffs error", e);
       }
     }
 
-    private void processPendingDiffs(
+    /**
+     * Merges the pending diffs into the file chains.
+     *
+     * @return false if the merge is interrupted by the base sync diff
+     */
+    private boolean processPendingDiffs(
         List<FileDiff> fileDiffs) throws MetaStoreException {
       for (FileDiff fileDiff : fileDiffs) {
         addToFileDiffArchive(fileDiff);
@@ -740,7 +795,7 @@ public class CopyScheduler extends ActionSchedulerService {
       LOG.debug("Start processing pending diffs of size {}", fileDiffs.size());
       if (fileDiffs.isEmpty() && initialSyncQueue.isEmpty()) {
         LOG.debug("All Backup directories are synced");
-        return;
+        return true;
       }
 
       // Merge all existing fileDiffs into fileChains
@@ -748,8 +803,8 @@ public class CopyScheduler extends ActionSchedulerService {
         if (fileDiff.getDiffType() == FileDiffType.BASESYNC) {
           metaStore.updateFileDiff(fileDiff.getDiffId(), FileDiffState.MERGED);
           updateFileDiffArchive(fileDiff.getDiffId(), FileDiffState.MERGED);
-          initialSync(fileDiff.getSrc(), getDest(fileDiff));
-          return;
+          initialSync(fileDiff.getDiffId(), fileDiff.getSrc(), getDest(fileDiff));
+          return false;
         }
 
         if (fileDiffCache.containsKey(fileDiff.getDiffId())) {
@@ -764,6 +819,7 @@ public class CopyScheduler extends ActionSchedulerService {
         // Get or create fileChain
         addFileDiffToChain(fileDiff);
       }
+      return true;
     }
 
     private void removeDiffsToTerminate() {

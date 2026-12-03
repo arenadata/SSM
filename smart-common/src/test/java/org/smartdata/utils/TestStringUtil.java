@@ -51,9 +51,11 @@ public class TestStringUtil {
   @Test
   public void testSsmPatternToSqlLike() {
     Assert.assertEquals("/src/%", ssmPatternToSqlLike("/src/*"));
-    Assert.assertEquals("/another_dir/test/%.bin", ssmPatternToSqlLike("/another_dir/test/*.bin"));
+    Assert.assertEquals("/another\\_dir/test/%.bin",
+        ssmPatternToSqlLike("/another_dir/test/*.bin"));
     Assert.assertEquals("/some/dir-_/file.%", ssmPatternToSqlLike("/some/dir-?/file.*"));
     Assert.assertEquals("/plain/path", ssmPatternToSqlLike("/plain/path"));
+    Assert.assertEquals("/100\\%/back\\\\slash/%", ssmPatternToSqlLike("/100%/back\\slash/*"));
   }
 
   @Test

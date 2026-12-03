@@ -96,6 +96,7 @@ public class TestClusterManager extends TestDaoBase {
     assertInvalid(cluster("backup").hdfsUri(null).build());
     assertInvalid(cluster("backup").hdfsUri("/backup").build());
     assertInvalid(cluster("backup").hdfsUri("hdfs:///backup").build());
+    assertInvalid(cluster("backup").hdfsUri("hdfs://backup/data").build());
     assertInvalid(cluster("backup").hdfsUri("hdfs://backup:port with spaces").build());
     // nameservice is required for the metadata replication
     assertInvalid(cluster("backup").hdfsNameservice(null).build());
