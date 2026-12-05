@@ -54,7 +54,7 @@ public class TestCmdletLifecycleLogger extends TestDaoBase {
     SmartConf smartConf = new SmartConf();
     ServerContext serverContext = new ServerContext(smartConf, metaStore);
 
-    auditService = new AuditService(metaStore.userActivityDao());
+    auditService = new AuditService(metaStore.userActivityDao(), metaStore.transactionManager());
     principalManager = new ThreadScopeSmartPrincipalManager(
         new AnonymousDefaultPrincipalProvider());
 

@@ -375,7 +375,7 @@ public class TestRuleManager extends TestDaoBase {
   private static class NoOpAuditService extends AuditService {
 
     public NoOpAuditService() {
-      super(null);
+      super(null, null);
     }
 
     @Override

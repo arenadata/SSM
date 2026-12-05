@@ -43,4 +43,12 @@ public @interface Audit {
   UserActivityOperation operation();
 
   UserActivityObject objectType();
+
+  /**
+   * Whether to execute the method and log its success event in the same transaction,
+   * so that the event is logged only along with the committed method changes.
+   * The failure event is logged after the transaction is rolled back, so the method
+   * shouldn't be called in the outer transaction.
+   */
+  boolean transactional() default false;
 }

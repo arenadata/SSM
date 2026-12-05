@@ -34,10 +34,10 @@ import org.apache.hadoop.hive.metastore.messaging.DropPartitionMessage;
 import org.apache.hadoop.hive.metastore.messaging.MessageDeserializer;
 import org.smartdata.hive.fetch.HiveEntity;
 import org.smartdata.hive.fetch.HiveNotificationEvent;
-import org.smartdata.hive.fetch.HiveOperation;
 import org.smartdata.hive.fetch.HmsEventStreamRecord;
 import org.smartdata.hive.fetch.HmsMessageDeserializers;
 import org.smartdata.hive.handler.HmsEventHandler;
+import org.smartdata.model.HiveOperation;
 import org.smartdata.retry.RetryException;
 import org.smartdata.retry.RetrySupport;
 

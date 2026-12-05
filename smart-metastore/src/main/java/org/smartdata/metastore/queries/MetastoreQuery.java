@@ -42,6 +42,7 @@ public class MetastoreQuery {
   private final Map<String, Object> parameters;
   private final List<JoinedTable> joinedTables;
   private String table;
+  private boolean forUpdate;
 
   private MetastoreQuery(String baseQuery) {
     this(baseQuery, new HashMap<>());
@@ -164,6 +165,14 @@ public class MetastoreQuery {
     return this;
   }
 
+  /**
+   * Locks the selected rows until the end of the current transaction.
+   */
+  public MetastoreQuery forUpdate() {
+    this.forUpdate = true;
+    return this;
+  }
+
   @SafeVarargs
   public final <T> MetastoreQuery orderBy(Sorting<T>... sortColumns) {
     return orderBy(Arrays.asList(sortColumns));
@@ -187,7 +196,10 @@ public class MetastoreQuery {
 
   public String toSqlQuery() {
     checkTableSet();
-    return queryBuilder.toString();
+    // the locking clause should be the last one
+    return forUpdate
+        ? queryBuilder + "FOR UPDATE\n"
+        : queryBuilder.toString();
   }
 
   public String toSqlCountQuery() {

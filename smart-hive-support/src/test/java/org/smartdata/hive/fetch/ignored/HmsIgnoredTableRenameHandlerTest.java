@@ -29,11 +29,11 @@ import org.smartdata.hive.fetch.EventOperation;
 import org.smartdata.hive.fetch.EventOperationBuilder;
 import org.smartdata.hive.fetch.HiveEntity;
 import org.smartdata.hive.fetch.HiveNotificationEvent;
-import org.smartdata.hive.fetch.HiveOperation;
 import org.smartdata.hive.fetch.HmsEventStreamRecord;
 import org.smartdata.hive.fetch.filter.HmsEventFilter;
 import org.smartdata.hive.fetch.filter.HmsEventNameIgnoreFilter;
 import org.smartdata.hive.snapshot.HiveNotificationEventFactory;
+import org.smartdata.model.HiveOperation;
 
 import java.util.List;
 

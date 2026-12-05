@@ -18,15 +18,17 @@
 package org.smartdata.server.engine.audit.aspect;
 
 import org.aspectj.lang.JoinPoint;
-import org.aspectj.lang.annotation.AfterReturning;
-import org.aspectj.lang.annotation.AfterThrowing;
+import org.aspectj.lang.ProceedingJoinPoint;
+import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.annotation.Pointcut;
+import org.smartdata.metastore.MetaStoreException;
 import org.smartdata.model.audit.UserActivityEvent;
 import org.smartdata.model.audit.UserActivityResult;
 import org.smartdata.server.engine.audit.AuditService;
 import org.smartdata.server.engine.audit.Auditable;
 
+import java.lang.reflect.UndeclaredThrowableException;
 import java.time.Instant;
 
 @Aspect
@@ -45,39 +47,58 @@ public class AuditAspect {
   public void auditableMethodReturningId(Audit audit) {
   }
 
-  @AfterReturning(
+  @Around(
       value = "auditableMethodWithIdArg(audit, objectId)",
       argNames = "joinPoint,audit,objectId")
-  public void wrapAuditableMethodWithIdArg(
-      JoinPoint joinPoint, Audit audit, long objectId) {
-    logSuccess(joinPoint, audit, objectId);
+  public Object auditMethodWithIdArg(
+      ProceedingJoinPoint joinPoint, Audit audit, long objectId) throws Throwable {
+    return proceedAudited(joinPoint, audit, objectId);
   }
 
-  @AfterThrowing(
-      value = "auditableMethodWithIdArg(audit, objectId)",
-      throwing = "exception",
-      argNames = "joinPoint,audit,objectId,exception")
-  public void onAuditableMethodWithIdArgError(
-      JoinPoint joinPoint, Audit audit, long objectId, Exception exception) {
-    logFailure(joinPoint, audit, objectId, exception);
-  }
-
-  @AfterReturning(
+  @Around(
       value = "auditableMethodReturningId(audit)",
-      returning = "objectId",
-      argNames = "joinPoint,audit,objectId")
-  public void wrapAuditableMethodReturningId(
-      JoinPoint joinPoint, Audit audit, long objectId) {
-    logSuccess(joinPoint, audit, objectId);
+      argNames = "joinPoint,audit")
+  public Object auditMethodReturningId(
+      ProceedingJoinPoint joinPoint, Audit audit) throws Throwable {
+    return proceedAudited(joinPoint, audit, null);
   }
 
-  @AfterThrowing(
-      value = "auditableMethodReturningId(audit)",
-      throwing = "exception",
-      argNames = "joinPoint,audit,exception")
-  public void onAuditableMethodReturningIdError(
-      JoinPoint joinPoint, Audit audit, Exception exception) {
-    logFailure(joinPoint, audit, null, exception);
+  /**
+   * Executes the method and logs its success event, in the same transaction
+   * if the method is transactional. If the method fails, logs the failure event
+   * after the transaction is rolled back.
+   */
+  private Object proceedAudited(
+      ProceedingJoinPoint joinPoint, Audit audit, Long objectId) throws Exception {
+    try {
+      return audit.transactional()
+          ? proceedAuditedInTransaction(joinPoint, audit, objectId)
+          : proceedAuditedDirectly(joinPoint, audit, objectId);
+    } catch (Exception exception) {
+      try {
+        logFailure(joinPoint, audit, objectId, exception);
+      } catch (Exception logException) {
+        exception.addSuppressed(logException);
+      }
+      throw exception;
+    }
+  }
+
+  private Object proceedAuditedInTransaction(
+      ProceedingJoinPoint joinPoint, Audit audit, Long objectId) throws Exception {
+    try {
+      return getAuditService(joinPoint).inTransaction(
+          () -> proceedAuditedDirectly(joinPoint, audit, objectId));
+    } catch (MetaStoreException exception) {
+      throw (Exception) exception.getCause();
+    }
+  }
+
+  private Object proceedAuditedDirectly(
+      ProceedingJoinPoint joinPoint, Audit audit, Long objectId) throws Exception {
+    Object result = proceed(joinPoint);
+    logSuccess(joinPoint, audit, objectId == null ? (Long) result : objectId);
+    return result;
   }
 
   private void logSuccess(JoinPoint joinPoint, Audit audit, long objectId) {
@@ -99,6 +120,10 @@ public class AuditAspect {
   }
 
   private void logEvent(JoinPoint joinPoint, UserActivityEvent event) {
+    getAuditService(joinPoint).logEvent(event);
+  }
+
+  private AuditService getAuditService(JoinPoint joinPoint) {
     Auditable auditable = (Auditable) joinPoint.getThis();
     AuditService auditService = auditable.getAuditService();
 
@@ -106,7 +131,7 @@ public class AuditAspect {
       throw new IllegalStateException(
           "getAuditService() method should return non-null value");
     }
-    auditService.logEvent(event);
+    return auditService;
   }
 
   private UserActivityEvent.Builder eventBuilder(
@@ -123,5 +148,15 @@ public class AuditAspect {
         .objectType(audit.objectType())
         .username(currentUserName)
         .timestamp(Instant.now());
+  }
+
+  private static Object proceed(ProceedingJoinPoint joinPoint) throws Exception {
+    try {
+      return joinPoint.proceed();
+    } catch (Exception | Error exception) {
+      throw exception;
+    } catch (Throwable throwable) {
+      throw new UndeclaredThrowableException(throwable);
+    }
   }
 }
