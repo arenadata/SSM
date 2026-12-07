@@ -972,6 +972,16 @@ public class MetaStore implements CopyMetaService,
     }
   }
 
+  public FileDiff getFileDiff(long did) throws MetaStoreException {
+    try {
+      return fileDiffDao.getById(did);
+    } catch (EmptyResultDataAccessException e) {
+      return null;
+    } catch (Exception e) {
+      throw new MetaStoreException(e);
+    }
+  }
+
   public List<FileDiff> getFileDiffsByFileName(String fileName) throws MetaStoreException {
     try {
       return fileDiffDao.getByFileName(fileName);

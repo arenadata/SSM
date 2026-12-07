@@ -273,6 +273,11 @@ public class RuleExecutor implements Runnable {
       }
       TimeBasedScheduleInfo scheduleInfo = translationResult.getScheduleInfo();
 
+      if (scheduleInfo.isOneShot() && !isReadyForOneShotExecution(info)) {
+        LOG.debug("Rule {} isn't ready for execution, postponing it", rid);
+        return;
+      }
+
       if (!scheduleInfo.isOnce() && scheduleInfo.getEndTime() != TimeBasedScheduleInfo.FOR_EVER) {
         boolean befExit = false;
         if (scheduleInfo.isOneShot()) {
@@ -339,6 +344,11 @@ public class RuleExecutor implements Runnable {
     } catch (IOException e) {
       LOG.error("Rule " + executionCtx.getRuleId() + " exception", e);
     }
+  }
+
+  private boolean isReadyForOneShotExecution(RuleInfo info) {
+    return executorPlugins.stream()
+        .allMatch(plugin -> plugin.isReadyForOneShotExecution(info, translationResult));
   }
 
   private void exitSchedule() {

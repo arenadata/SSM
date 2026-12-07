@@ -19,16 +19,16 @@ package org.smartdata.server.engine.rule.copy;
 
 import com.hazelcast.internal.util.CollectionUtil;
 import org.apache.commons.lang3.EnumUtils;
-import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.smartdata.action.SyncAction;
-import org.smartdata.hdfs.action.CopyFileAction;
+import org.smartdata.hdfs.action.CopyPreservedAttributesSupport;
 import org.smartdata.metastore.MetaStore;
 import org.smartdata.metastore.MetaStoreException;
 import org.smartdata.model.BackUpInfo;
 import org.smartdata.model.CmdletDescriptor;
 import org.smartdata.model.FileDiff;
+import org.smartdata.model.FileDiffState;
 import org.smartdata.model.FileDiffType;
 import org.smartdata.model.RuleInfo;
 import org.smartdata.model.rule.RuleExecutorPlugin;
@@ -43,6 +43,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 import static org.smartdata.utils.PathUtil.addPathSeparator;
@@ -57,6 +58,8 @@ public class FileCopyDrPlugin implements RuleExecutorPlugin {
 
   private final MetaStore metaStore;
   private final FileCopyScheduleStrategy copyScheduleStrategy;
+  // <rule id, id of the base sync diff>, until the initial sync is applied
+  private final Map<Long, Long> pendingBaseSyncs = new ConcurrentHashMap<>();
 
   public FileCopyDrPlugin(MetaStore metaStore, FileCopyScheduleStrategy copyScheduleStrategy) {
     this.metaStore = metaStore;
@@ -100,6 +103,30 @@ public class FileCopyDrPlugin implements RuleExecutorPlugin {
     return true;
   }
 
+  /**
+   * The one-shot sync rule is executed only after the initial sync of the source directory
+   * creates diffs for its files, otherwise the rule could be finished without copying them.
+   */
+  @Override
+  public boolean isReadyForOneShotExecution(RuleInfo ruleInfo, RuleTranslationResult tResult) {
+    Long baseSyncId = pendingBaseSyncs.get(ruleInfo.getId());
+    if (baseSyncId == null) {
+      return true;
+    }
+    try {
+      // applied diff can be already purged
+      FileDiff baseSync = metaStore.getFileDiff(baseSyncId);
+      if (baseSync != null && baseSync.getState() != FileDiffState.APPLIED) {
+        return false;
+      }
+      pendingBaseSyncs.remove(ruleInfo.getId());
+      return true;
+    } catch (MetaStoreException e) {
+      LOG.error("Error checking initial sync state of rule {}", ruleInfo.getId(), e);
+      return false;
+    }
+  }
+
   public List<String> preSubmitCmdlet(final RuleInfo ruleInfo, List<String> objects) {
     return objects;
   }
@@ -111,6 +138,7 @@ public class FileCopyDrPlugin implements RuleExecutorPlugin {
 
   public void onRuleExecutorExit(RuleInfo ruleInfo) {
     long ruleId = ruleInfo.getId();
+    pendingBaseSyncs.remove(ruleId);
     try {
       metaStore.deleteBackUpInfo(ruleId);
     } catch (MetaStoreException e) {
@@ -123,7 +151,7 @@ public class FileCopyDrPlugin implements RuleExecutorPlugin {
       metaStore.deleteBackUpInfo(ruleId);
 
       if (backUpInfo.getIncludedFileDiffTypes().contains(FileDiffType.BASESYNC)) {
-        storeBaseSync(backUpInfo);
+        pendingBaseSyncs.put(ruleId, storeBaseSync(backUpInfo));
       }
 
       metaStore.insertBackUpInfo(backUpInfo);
@@ -132,11 +160,11 @@ public class FileCopyDrPlugin implements RuleExecutorPlugin {
     }
   }
 
-  private void storeBaseSync(BackUpInfo backUpInfo) throws MetaStoreException {
+  private long storeBaseSync(BackUpInfo backUpInfo) throws MetaStoreException {
     FileDiff fileDiff = new FileDiff(FileDiffType.BASESYNC);
     fileDiff.setSrc(backUpInfo.getSrc());
     fileDiff.getParameters().put(SyncAction.DEST, backUpInfo.getDest());
-    metaStore.insertFileDiff(fileDiff);
+    return metaStore.insertFileDiff(fileDiff);
   }
 
   private void wrapGetFilesToCopyQuery(
@@ -205,13 +233,7 @@ public class FileCopyDrPlugin implements RuleExecutorPlugin {
   }
 
   private void validatePreserveArg(String rawPreserveArg) {
-    if (StringUtils.isBlank(rawPreserveArg)) {
-      return;
-    }
-
-    for (String attribute : rawPreserveArg.split(",")) {
-      CopyFileAction.validatePreserveArg(attribute);
-    }
+    CopyPreservedAttributesSupport.parsePreserveAttributes(rawPreserveArg);
   }
 
   private List<String> getPathPatterns(RuleTranslationResult translationResult) {

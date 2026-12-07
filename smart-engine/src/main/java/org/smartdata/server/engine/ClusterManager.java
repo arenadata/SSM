@@ -245,6 +245,12 @@ public class ClusterManager implements Auditable {
           "Cluster HDFS URI should contain scheme and authority, e.g. hdfs://nameservice: "
               + hdfsUri);
     }
+    // the data is replicated to the same paths on the target cluster, as the Hive metadata
+    // locations are only updated with the target nameservice
+    if (!StringUtils.isEmpty(uri.getPath()) && !uri.getPath().equals("/")) {
+      throw new IllegalArgumentException(
+          "Cluster HDFS URI shouldn't contain a path: " + hdfsUri);
+    }
   }
 
   private <T> T executeDbOperation(Callable<T> operation, String errorMessage)
