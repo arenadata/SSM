@@ -31,6 +31,7 @@ import org.smartdata.client.generated.model.RuleDto;
 import org.smartdata.client.generated.model.StateChangeTimeIntervalDto;
 import org.smartdata.client.generated.model.SubmissionTimeIntervalDto;
 import org.smartdata.client.generated.model.SubmitCmdletRequestDto;
+import org.smartdata.http.error.SsmErrorCode;
 import org.smartdata.integration.api.CmdletsApiWrapper;
 import org.smartdata.integration.api.RulesApiWrapper;
 
@@ -46,6 +47,7 @@ public class TestCmdletRestApi extends IntegrationTestBase {
 
   private static final String CMDLET_TEXT = "read -file /tmp/text.txt; delete -file /tmp/text.txt";
   private static final String RULE_TEXT = "file: at now | path matches \"/*\" | sleep -ms 100";
+  private static final String EXEC_CMDLET = "exec -cmd ls";
   private static final String FILE_PATH = "/tmp/text.txt";
   private static final Duration INTERVAL = Duration.ofMillis(100);
   private static final Duration TIMEOUT = Duration.ofSeconds(5);
@@ -583,6 +585,20 @@ public class TestCmdletRestApi extends IntegrationTestBase {
 
     assertEquals("Error parsing cmdlet: INCORRECT_CMDLET. Unknown actions used in cmdlet: [INCORRECT_CMDLET]",
         errorResponse.getMessage());
+  }
+
+  @Test
+  public void testSubmitExecCmdletRejected() {
+    ErrorResponseDto errorResponse = apiClient.rawClient()
+        .addCmdlet()
+        .body(new SubmitCmdletRequestDto().cmdlet(EXEC_CMDLET))
+        .respSpec(response -> response.expectStatusCode(HttpStatus.BAD_REQUEST_400))
+        .execute(Response::body)
+        .as(ErrorResponseDto.class);
+
+    assertEquals(SsmErrorCode.PARSE_ERROR.getCode(), errorResponse.getCode());
+    assertTrue(errorResponse.getMessage().contains("Unknown actions used in cmdlet: [exec]"));
+    assertEquals(0L, apiClient.getCmdlets().getTotal().longValue());
   }
 
   @Test

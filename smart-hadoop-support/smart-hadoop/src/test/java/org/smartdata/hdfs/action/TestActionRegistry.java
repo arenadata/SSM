@@ -45,4 +45,9 @@ public class TestActionRegistry {
       ActionRegistry.createAction(name);
     }
   }
+
+  @Test
+  public void testExecActionIsNotRegistered() {
+    Assert.assertFalse(ActionRegistry.registeredAction("exec"));
+  }
 }
