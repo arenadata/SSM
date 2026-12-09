@@ -33,6 +33,10 @@
     <version>2.3.0.1-4.4.0-1</version>
     <packaging>jar</packaging>
 
+    <properties>
+        <maven.compiler.release>11</maven.compiler.release>
+    </properties>
+
     <dependencies>
         <dependency>
             <groupId>org.smartdata</groupId>

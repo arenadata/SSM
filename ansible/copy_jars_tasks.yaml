@@ -7,16 +7,22 @@
   - name: Remove old SSM jars
     become: yes
     ansible.builtin.file:
-      path: /usr/lib/ssm/lib/
+      path: "{{ item }}"
       state: absent
+    with_items:
+      - /usr/lib/ssm/lib/
+      - /usr/lib/ssm/clients/
 
-  - name: Recreate /usr/lib/ssm/lib/ dir
+  - name: Recreate SSM jar dirs
     become: yes
     file:
-      path: "/usr/lib/ssm/lib/"
+      path: "{{ item }}"
       state: directory
       recurse: yes
       mode: u=rwx,g=rx,o=rx
+    with_items:
+      - /usr/lib/ssm/lib/
+      - /usr/lib/ssm/clients/
 
   - name: Copy and unarchive SSM distribution
     become: yes
@@ -25,6 +31,16 @@
       dest: "/usr/lib/ssm/lib/"
       include:
         - "smart-data-{{ ssm_version }}/lib"
+      extra_opts:
+       - --strip-components=2
+
+  - name: Copy and unarchive SSM client jar
+    become: yes
+    unarchive:
+      src: "../smart-dist/target/smart-data-{{ ssm_version }}.tar.gz"
+      dest: "/usr/lib/ssm/clients/"
+      include:
+        - "smart-data-{{ ssm_version }}/clients"
       extra_opts:
        - --strip-components=2
 

@@ -79,8 +79,9 @@
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <log4j.version>2.25.5</log4j.version>
     <slf4j.version>1.7.36</slf4j.version>
-    <maven.compiler.source>11</maven.compiler.source>
-    <maven.compiler.target>11</maven.compiler.target>
+    <!-- Modules bundled into the SSM client jar override this with 11,
+         because the client jar is loaded by HDFS clients and daemons -->
+    <maven.compiler.release>21</maven.compiler.release>
     <hadoop.version>2.7.3</hadoop.version>
     <junit.version>4.13.2</junit.version>
     <scala.version>2.11.12</scala.version>
@@ -88,7 +89,6 @@
     <mockito.version>2.28.2</mockito.version>
     <testcontainers.version>1.21.4</testcontainers.version>
     <docker-java.version>3.7.1</docker-java.version>
-    <bouncycastle.version>1.70</bouncycastle.version>
     <bouncycastle.jdk18.version>1.86</bouncycastle.jdk18.version>
     <protobuf.version>3.25.9</protobuf.version>
     <protoc.artifact>com.google.protobuf:protoc:${protobuf.version}</protoc.artifact>
@@ -144,7 +144,7 @@
     <maven-shade-plugin.version>3.6.0</maven-shade-plugin.version>
     <shaded.dependencies.prefix>org.smartdata.shaded</shaded.dependencies.prefix>
     <liquibase.version>4.23.2</liquibase.version>
-    <hive.version>4.0.1</hive.version>
+    <hive.version>4.3.0.3-4.5.0-2</hive.version>
     <avro.version>1.11.5</avro.version>
     <parquet.version>1.17.1</parquet.version>
     <orc.version>2.1.4</orc.version>
@@ -152,14 +152,14 @@
     <json-io.version>4.14.1</json-io.version>
     <jsonschema2pojo.version>1.2.2</jsonschema2pojo.version>
     <avatica.version>1.22.0</avatica.version>
-    <aws.sdk.version>2.44.9</aws.sdk.version>
+    <aws.sdk.version>2.54.12</aws.sdk.version>
   </properties>
 
   <profiles>
     <profile>
       <id>hadoop-3.4</id>
       <properties>
-        <hadoop.version>3.4.3.3-4.5.0-0</hadoop.version>
+        <hadoop.version>3.4.3.3-4.5.0-2</hadoop.version>
         <kerby.version>2.0.3</kerby.version>
         <smart.hadoop.artifact>smart-hadoop-3.3</smart.hadoop.artifact>
       </properties>
@@ -273,11 +273,6 @@
         <groupId>com.squareup</groupId>
         <artifactId>tape</artifactId>
         <version>1.2.3</version>
-      </dependency>
-      <dependency>
-        <groupId>org.bouncycastle</groupId>
-        <artifactId>bcprov-jdk15on</artifactId>
-        <version>${bouncycastle.version}</version>
       </dependency>
       <dependency>
         <groupId>com.typesafe.akka</groupId>
@@ -579,6 +574,22 @@
       <dependency>
         <groupId>org.apache.hadoop</groupId>
         <artifactId>hadoop-client-api</artifactId>
+        <version>${hadoop.version}</version>
+      </dependency>
+      <!-- Tez (via Hive) is built against an older ADH Hadoop build -->
+      <dependency>
+        <groupId>org.apache.hadoop</groupId>
+        <artifactId>hadoop-yarn-api</artifactId>
+        <version>${hadoop.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.hadoop</groupId>
+        <artifactId>hadoop-yarn-client</artifactId>
+        <version>${hadoop.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.hadoop</groupId>
+        <artifactId>hadoop-yarn-common</artifactId>
         <version>${hadoop.version}</version>
       </dependency>
 
@@ -933,8 +944,7 @@
           <artifactId>maven-compiler-plugin</artifactId>
           <version>3.8.1</version>
           <configuration>
-            <source>11</source>
-            <target>11</target>
+            <release>${maven.compiler.release}</release>
             <annotationProcessorPaths>
               <path>
                 <groupId>org.projectlombok</groupId>

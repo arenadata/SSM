@@ -1,5 +1,8 @@
 ARG HADOOP_IMAGE
 
+# Must match the platform of the Hadoop base image, which is published for linux/amd64 only
+FROM --platform=linux/amd64 eclipse-temurin:21-jre AS jre21
+
 FROM $HADOOP_IMAGE
 
 ARG HADOOP_VERSION
@@ -12,6 +15,10 @@ ENV USER=root
 ENV PATH $HADOOP_HOME/bin/:$PATH
 ENV HDFS_PARENT_DATA_DIR=/hadoop/dfs
 ENV SSM_HOME=/opt/ssm
+
+# HDFS keeps running on the Java version of the base image,
+# while SSM agents require Java 21 (see JAVA_HOME in conf/smart-env.sh)
+COPY --from=jre21 /opt/java/openjdk /opt/jdk-21
 
 # Copy ssm client jar to $HADOOP_HOME/share/hadoop/common/lib
 COPY target/smart-data-${SSM_APP_VERSION}/clients/smart-hadoop-client-shaded-${SSM_APP_VERSION}.jar $HADOOP_HOME/share/hadoop/common/lib/

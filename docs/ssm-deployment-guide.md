@@ -3,7 +3,8 @@
 ## Requirements:
 
 * Unix/Unix-like OS
-* JDK 11 for ADH 4.3.0 or Apache Hadoop 3.4.3
+* JDK 21 for building SSM and running SSM Server and Agents
+* JDK 11 or later for HDFS clients and daemons that load the SSM client jar
 * ADH 4.3.0 ([Software requirements](https://docs.arenadata.io/en/ADH/current/planning/software.html)) or Apache Hadoop 3.4.3
 * Postgresql 14+ or [ADPG](https://docs.arenadata.io/en/landing-adpg/index.html) 14+
 * Maven 3.1.1+ (merely for build use)
@@ -316,20 +317,24 @@ Make sure you have the correct HDFS storage type applied to HDFS DataNode storag
 ```
 ### Check if HDFS client can access SSM jars
 
-Make sure Hadoop HDFS Client can access SSM jars. After we switch to the SmartFileSystem from the default HDFS implementation, we need to make sure Hadoop can access SmartFileSystem implementation jars. So SmartFileSystem can be used by HDFS, YARN and other upper layer applications. There are two ways to ensure Hadoop can access SmartFileSystem.
-   ####  Add SSM jars to the Hadoop classpath.
+Make sure Hadoop HDFS Client can access SSM jars. After we switch to the SmartFileSystem from the default HDFS implementation, we need to make sure Hadoop can access SmartFileSystem implementation jars. So SmartFileSystem can be used by HDFS, YARN and other upper layer applications.
 
-Follow the steps to add SSM Jars to classpath
+Use only the SSM client jar for this: `clients/smart-hadoop-client-shaded-{version}.jar` in the SSM distribution. It is built for Java 11, so it can be loaded by HDFS clients and daemons running on Java 11 or later. Don't add the jars from `${SSM_HOME}/lib` to the Hadoop classpath: they contain the SSM server and agent code, which requires Java 21 and fails to load in JVMs running older Java versions.
 
-  *  After SSM compilation is finished, all the SSM related jars is located in `/smart-dist/target/smart-data-{version}-SNAPSHOT/smart-data-{version}-SNAPSHOT/lib`.
-  *  Distribute the jars whose names are prefixed with smart into user-defined directory such as `${SSM_jars}` in each NameNode/DataNode.
-  *  Add the SSM jars directory to hadoop classpath in `hadoop-env.sh` as the following shows.
+There are two ways to ensure Hadoop can access SmartFileSystem.
+   ####  Add SSM client jar to the Hadoop classpath.
+
+Follow the steps to add SSM client jar to classpath
+
+  *  After SSM compilation is finished, the SSM client jar is located in `/smart-dist/target/smart-data-{version}/clients`.
+  *  Distribute the SSM client jar into user-defined directory such as `${SSM_jars}` in each NameNode/DataNode.
+  *  Add the SSM client jar directory to hadoop classpath in `hadoop-env.sh` as the following shows.
 
           export HADOOP_CLASSPATH=$HADOOP_CLASSPATH:${SSM_jars}/*
 
-     The libs under SSM home can also be used in the above setting.
+     The clients directory under SSM home can also be used in the above setting.
 
-          export HADOOP_CLASSPATH=$HADOOP_CLASSPATH:${SSM_HOME}/lib/smart*
+          export HADOOP_CLASSPATH=$HADOOP_CLASSPATH:${SSM_HOME}/clients/*
 
   *  For YARN and MapReduce, add the following content to the `yarn-site.xml`:
 
@@ -342,10 +347,10 @@ Follow the steps to add SSM Jars to classpath
     </property>
 ```
 
-   #### Copy the Jars
-Copy the SSM jars to the default Hadoop classpath.
-  1. After SSM compilation is finished, all the SSM related jars are located in `/smart-dist/target/smart-data-{version}-SNAPSHOT/smart-data-{version}-SNAPSHOT/lib`.
-  2. Distribute the jars whose names are prefixed with "smart" to hadoop classpath in each NameNode/DataNode. For example, copy SSM jars to `$HADOOP_HOME/share/hadoop/common/lib`.
+   #### Copy the Jar
+Copy the SSM client jar to the default Hadoop classpath.
+  1. After SSM compilation is finished, the SSM client jar is located in `/smart-dist/target/smart-data-{version}/clients`.
+  2. Distribute the SSM client jar to hadoop classpath in each NameNode/DataNode. For example, copy it to `$HADOOP_HOME/share/hadoop/common/lib`.
 
 
 

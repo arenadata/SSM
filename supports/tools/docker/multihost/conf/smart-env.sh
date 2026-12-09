@@ -18,7 +18,8 @@
 # It's better to have JAVA_HOME configured through this file in the following way
 # when starting a distributed SSM cluster. Or in some cases, it may leads to some
 # error (cases reported on Ubuntu OS).
-#export JAVA_HOME=
+# SSM requires Java 21, while HDFS in the containers runs on the base image's Java
+export JAVA_HOME=/opt/jdk-21
 
 
 # Parameters used to start SSM Server JVM
