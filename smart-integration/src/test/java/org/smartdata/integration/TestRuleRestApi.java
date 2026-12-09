@@ -43,6 +43,7 @@ import static org.junit.Assert.assertTrue;
 public class TestRuleRestApi extends IntegrationTestBase {
 
   private static final String RULE_TEXT = "file: path matches \"/tmp/test/*\" | read";
+  private static final String EXEC_RULE = "file: path matches \"/*\" | exec -cmd ls";
 
   private RulesApiWrapper apiClient;
 
@@ -618,6 +619,19 @@ public class TestRuleRestApi extends IntegrationTestBase {
 
     assertTrue(errorResponse.getMessage()
         .contains("mismatched input 'INCORRECT_RULE' expecting {OBJECTTYPE, Linecomment}"));
+  }
+
+  @Test
+  public void testSubmitExecRuleRejected() {
+    ErrorResponseDto errorResponse = apiClient.rawClient()
+        .addRule()
+        .body(new SubmitRuleRequestDto().rule(EXEC_RULE))
+        .respSpec(response -> response.expectStatusCode(HttpStatus.BAD_REQUEST_400))
+        .execute(Response::body)
+        .as(ErrorResponseDto.class);
+
+    assertEquals(SsmErrorCode.PARSE_ERROR.getCode(), errorResponse.getCode());
+    assertTrue(errorResponse.getMessage().contains("Action 'exec' not supported."));
   }
 
   @Test
