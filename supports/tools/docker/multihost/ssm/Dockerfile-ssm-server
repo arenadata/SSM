@@ -1,4 +1,4 @@
-FROM eclipse-temurin:11-jre
+FROM eclipse-temurin:21-jre
 
 ARG SSM_APP_VERSION
 ENV USER=root
@@ -15,6 +15,8 @@ RUN apt-get update \
     && cat /root/.ssh/id_rsa.pub >> /root/.ssh/authorized_keys
 
 RUN ln -sf /opt/java/openjdk/bin/java /usr/local/bin/java
+# Same Java location as in the Hadoop base image, see JAVA_HOME in conf/smart-env.sh
+RUN ln -s /opt/java/openjdk /opt/jdk-21
 
 RUN mkdir /opt/ssm
 RUN mkdir /opt/ssm/bin

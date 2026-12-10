@@ -52,14 +52,16 @@
         follow: no
       with_items: "{{ ssm_jar_links_to_delete.files }}"
 
-    - name: List new SSM jars to symlink
+    # Only the client jar goes to the HDFS classpath: the jars from /usr/lib/ssm/lib/
+    # contain the SSM server code, which requires Java 21
+    - name: List new SSM client jars to symlink
       become: yes
       find:
-        paths: /usr/lib/ssm/lib/
+        paths: /usr/lib/ssm/clients/
         patterns: "smart-*.jar"
       register: ssm_jars_to_link
 
-    - name: Symlink new SSM jars
+    - name: Symlink new SSM client jars
       become: yes
       file:
         src: "{{ item.path }}"

@@ -95,11 +95,16 @@ JAVA_OPTS+=" -Dsmart.log.dir=${SMART_LOG_DIR}"
 
 JAVA_VERSION=$($SMART_RUNNER -version 2>&1 | awk -F '"' '/version/ { split($2, v, "."); if (v[1] == "1") print v[2]; else print v[1]; exit }')
 
-if [[ "$JAVA_VERSION" -ge 8 ]]; then
-  JAVA_OPTS+=" -XX:MaxMetaspaceSize=256m"
-else
-  JAVA_OPTS+=" -XX:MaxPermSize=256m"
+# In remote mode the command is only forwarded to other hosts, which check their own Java
+if [[ x"${REMOTE_MODE}" != x"true" && "$JAVA_VERSION" -lt 21 ]]; then
+  echo "#====================================================================" >&2
+  echo "#  SSM requires Java 21 or later, but ${SMART_RUNNER} is Java ${JAVA_VERSION}." >&2
+  echo "#  Please config JAVA_HOME in conf/smart-env.sh" >&2
+  echo "#====================================================================" >&2
+  exit 1
 fi
+
+JAVA_OPTS+=" -XX:MaxMetaspaceSize=256m"
 
 addJarInDir "${SMART_HOME}/smart-server/target/lib"
 addNonTestJarInDir "${SMART_HOME}/smart-server/target"

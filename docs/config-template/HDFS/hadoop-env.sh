@@ -96,8 +96,8 @@
 # section as to why....
 export HADOOP_OS_TYPE=${HADOOP_OS_TYPE:-$(uname -s)}
 
-# Include SSM libs
-export HADOOP_CLASSPATH=$HADOOP_CLASSPATH:/root/smart-data-1.5.0/lib/smart*
+# Include SSM client jar (the jars from SSM lib directory require Java 21)
+export HADOOP_CLASSPATH=$HADOOP_CLASSPATH:/root/smart-data-1.5.0/clients/*
 
 export HDFS_NAMENODE_USER=root
 export HDFS_DATANODE_USER=root

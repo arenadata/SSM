@@ -4,7 +4,7 @@ Build instructions for SSM
 Requirements:
 
 * Unix System
-* JDK 11
+* JDK 21 (client-side modules are still compiled for Java 11)
 * Maven 3.3 or later
 * ProtocolBuffer 2.5.0
 * Node.js / bower
