@@ -170,13 +170,17 @@ services:
       - demo
 
   hive-metastore:
-    image: apache/hive:4.0.1
+    image: okumin/hive:4.3.0-SNAPSHOT
     container_name: hive-metastore
     hostname: hive-metastore.demo
     restart: unless-stopped
     environment:
       SERVICE_NAME: metastore
       DB_DRIVER: postgres
+      # The entrypoint regenerates core-site.xml and hive-site.xml in /opt/hive/conf,
+      # so the mounted configs are linked from here. They are mounted read-only,
+      # because on container restart the entrypoint writes the templates through these links
+      HIVE_CUSTOM_CONF_DIR: /opt/hive/custom-conf
       SERVICE_OPTS: >-
         -Djavax.jdo.option.ConnectionDriverName=org.postgresql.Driver
         -Djavax.jdo.option.ConnectionURL=jdbc:postgresql://ssm-metastore-db.demo/hive
@@ -189,10 +193,10 @@ services:
       - ./db/postgresql-42.7.11.jar:/opt/hive/lib/postgres.jar
       - secrets:/etc/secrets
       - ./kerberos/krb5.conf:/etc/krb5.conf
-      - ./hive/hive-site.xml:/opt/hive/conf/hive-site.xml
-      - ./hive/core-site.xml:/opt/hive/conf/core-site.xml
-      - ./conf/hdfs-site.xml:/opt/hive/conf/hdfs-site.xml
-      - ./conf/yarn-site.xml:/opt/hive/conf/yarn-site.xml
+      - ./hive/hive-site.xml:/opt/hive/custom-conf/hive-site.xml:ro
+      - ./hive/core-site.xml:/opt/hive/custom-conf/core-site.xml:ro
+      - ./conf/hdfs-site.xml:/opt/hive/custom-conf/hdfs-site.xml:ro
+      - ./conf/yarn-site.xml:/opt/hive/custom-conf/yarn-site.xml:ro
     ports:
       - "9083:9083"
     healthcheck:

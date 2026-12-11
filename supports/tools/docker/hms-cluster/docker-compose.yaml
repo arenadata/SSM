@@ -105,6 +105,7 @@ services:
     restart: unless-stopped
     container_name: ssm-metastore-db.demo
     hostname: ssm-metastore-db
+    command: postgres -c max_connections=300
     environment:
       POSTGRES_DB: 'metastore'
       POSTGRES_USER: 'ssm'
@@ -122,12 +123,16 @@ services:
       - demo
 
   hive-metastore:
-    image: apache/hive:4.0.1
+    image: okumin/hive:4.3.0-SNAPSHOT
     container_name: hive-metastore
     hostname: hive-metastore.demo
     environment:
       SERVICE_NAME: metastore
       DB_DRIVER: postgres
+      # The entrypoint regenerates core-site.xml and hive-site.xml in /opt/hive/conf,
+      # so the mounted configs are linked from here. They are mounted read-only,
+      # because on container restart the entrypoint writes the templates through these links
+      HIVE_CUSTOM_CONF_DIR: /opt/hive/custom-conf
       SERVICE_OPTS: >-
         -Djavax.jdo.option.ConnectionDriverName=org.postgresql.Driver
         -Djavax.jdo.option.ConnectionURL=jdbc:postgresql://ssm-metastore-db.demo/hive
@@ -138,9 +143,9 @@ services:
         -Dhive.metastore.warehouse.dir=hdfs://source/user/hive/warehouse
     volumes:
       - ./db/postgresql-42.7.11.jar:/opt/hive/lib/postgres.jar
-      - ./conf/hive-site.xml:/opt/hive/conf/hive-site.xml
-      - ./conf/hdfs-site.xml:/opt/hive/conf/hdfs-site.xml
-      - ./hive/core-site.xml:/opt/hive/conf/core-site.xml
+      - ./conf/hive-site.xml:/opt/hive/custom-conf/hive-site.xml:ro
+      - ./conf/hdfs-site.xml:/opt/hive/custom-conf/hdfs-site.xml:ro
+      - ./hive/core-site.xml:/opt/hive/custom-conf/core-site.xml:ro
     ports:
       - "9083:9083"
     healthcheck:
@@ -238,7 +243,7 @@ services:
       - demo
 
   target-hive-metastore:
-    image: apache/hive:4.0.1
+    image: okumin/hive:4.3.0-SNAPSHOT
     container_name: target-hive-metastore
     hostname: target-hive-metastore.demo
     depends_on:
@@ -246,6 +251,10 @@ services:
     environment:
       SERVICE_NAME: metastore
       DB_DRIVER: postgres
+      # The entrypoint regenerates core-site.xml and hive-site.xml in /opt/hive/conf,
+      # so the mounted configs are linked from here. They are mounted read-only,
+      # because on container restart the entrypoint writes the templates through these links
+      HIVE_CUSTOM_CONF_DIR: /opt/hive/custom-conf
       SERVICE_OPTS: >-
         -Djavax.jdo.option.ConnectionDriverName=org.postgresql.Driver
         -Djavax.jdo.option.ConnectionURL=jdbc:postgresql://ssm-metastore-db.demo/hive2
@@ -256,9 +265,9 @@ services:
         -Dhive.metastore.warehouse.dir=hdfs://target/user/hive/warehouse
     volumes:
       - ./db/postgresql-42.7.11.jar:/opt/hive/lib/postgres.jar
-      - ./target-conf/hive-site.xml:/opt/hive/conf/hive-site.xml
-      - ./target-conf/hdfs-site.xml:/opt/hive/conf/hdfs-site.xml
-      - ./target-conf/core-site.xml:/opt/hive/conf/core-site.xml
+      - ./target-conf/hive-site.xml:/opt/hive/custom-conf/hive-site.xml:ro
+      - ./target-conf/hdfs-site.xml:/opt/hive/custom-conf/hdfs-site.xml:ro
+      - ./target-conf/core-site.xml:/opt/hive/custom-conf/core-site.xml:ro
     healthcheck:
       test: ["CMD-SHELL", "bash -c 'echo -n \"\" > /dev/tcp/localhost/9083'"]
       interval: 30s
