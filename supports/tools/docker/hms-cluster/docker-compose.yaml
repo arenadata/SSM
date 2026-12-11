@@ -105,6 +105,7 @@ services:
     restart: unless-stopped
     container_name: ssm-metastore-db.demo
     hostname: ssm-metastore-db
+    command: postgres -c max_connections=300
     environment:
       POSTGRES_DB: 'metastore'
       POSTGRES_USER: 'ssm'
