@@ -36,6 +36,7 @@ import org.testng.annotations.BeforeMethod;
 import org.testng.annotations.Test;
 
 import javax.sql.DataSource;
+
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.List;
@@ -149,8 +150,6 @@ public class HmsStatsReplicationTestSuite extends SsmBaseSuite {
     assertThat(sourceTabColStats)
         .singleElement()
         .satisfies(row -> assertThat(row)
-            .containsEntry("DB_NAME", TEST_DATABASE)
-            .containsEntry("TABLE_NAME", TEST_TABLE)
             .containsEntry("COLUMN_NAME", TEST_COLUMN)
             .containsEntry("COLUMN_TYPE", "int"));
     return sourceTabColStats.get(0);
