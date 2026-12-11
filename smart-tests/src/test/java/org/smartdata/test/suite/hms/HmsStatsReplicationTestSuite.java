@@ -38,11 +38,15 @@ import org.testng.annotations.Test;
 import javax.sql.DataSource;
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static io.arenadata.test.util.Utils.waitUntil;
 import static io.arenadata.test.util.constant.TimeoutConstants.DEFAULT_WAIT_PARAMS;
+import static java.lang.String.format;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.smartdata.test.entity.HiveMetastoreEventEntity.EntityType.DATABASE;
@@ -78,10 +82,18 @@ public class HmsStatsReplicationTestSuite extends SsmBaseSuite {
   private static final String TEST_DATABASE = "db1";
   private static final String TEST_TABLE = "t1";
   private static final String TEST_COLUMN = "i";
-  private static final String TAB_COL_STATS_QUERY = "SELECT * FROM \"TAB_COL_STATS\"";
+  private static final String TAB_COL_STATS_QUERY = format(String.join("\n",
+      "SELECT stats.*",
+      "FROM \"TAB_COL_STATS\" stats",
+      "JOIN \"TBLS\" tbls ON stats.\"TBL_ID\" = tbls.\"TBL_ID\"",
+      "JOIN \"DBS\" dbs ON tbls.\"DB_ID\" = dbs.\"DB_ID\"",
+      "WHERE dbs.\"NAME\" = '%s' AND tbls.\"TBL_NAME\" = '%s'"), TEST_DATABASE, TEST_TABLE);
+  private static final String CS_ID_FIELD = "CS_ID";
+  private static final String TBL_ID_FIELD = "TBL_ID";
   private static final String LAST_ANALYZED_FIELD = "LAST_ANALYZED";
   private static final String BIT_VECTOR_FIELD = "BIT_VECTOR";
-  private static final String TBL_ID = "TBL_ID";
+  private static final List<String> METASTORE_GENERATED_FIELDS =
+      List.of(CS_ID_FIELD, TBL_ID_FIELD, LAST_ANALYZED_FIELD);
   private static final String PREPARE_STATS_SQL = String.join("\n",
       "CREATE DATABASE db1;",
       "CREATE TABLE db1.t1(i int);",
@@ -116,7 +128,7 @@ public class HmsStatsReplicationTestSuite extends SsmBaseSuite {
     Map<String, Object> sourceStatsRow = getAndAssertSourceTabColStatsRow();
     assertTargetStatsIsEmpty();
     apiStep.createAndStartRule(TEST_RULE);
-    waitTabColStatsEqualIgnoringFields(sourceStatsRow, LAST_ANALYZED_FIELD, TBL_ID);
+    waitTabColStatsEqualIgnoringFields(sourceStatsRow);
   }
 
   @TmsLink("136054")
@@ -130,7 +142,7 @@ public class HmsStatsReplicationTestSuite extends SsmBaseSuite {
     restartSsmWithEmptyMetastoreEvents();
     waitForMetastoreEvents(EVENTS_WITH_SNAPSHOT_PHASE);
     apiStep.createAndStartRule(TEST_RULE);
-    waitTabColStatsEqualIgnoringFields(sourceStatsRow, LAST_ANALYZED_FIELD, BIT_VECTOR_FIELD, TBL_ID);
+    waitTabColStatsEqualIgnoringFields(sourceStatsRow, BIT_VECTOR_FIELD);
   }
 
   @Step("Create source Hive database/table and compute column stats")
@@ -160,18 +172,22 @@ public class HmsStatsReplicationTestSuite extends SsmBaseSuite {
   }
 
   @Step("Wait assert both TAB_COL_STATS rows are equal ignoring fields {fieldsToIgnore}")
-  private void waitTabColStatsEqualIgnoringFields(Map<String, Object> sourceStatsRow, String... fieldsToIgnore) {
+  private void waitTabColStatsEqualIgnoringFields(Map<String, Object> sourceStatsRow,
+                                                  String... fieldsToIgnore) {
+    Set<String> ignoredFields = new HashSet<>(METASTORE_GENERATED_FIELDS);
+    ignoredFields.addAll(Arrays.asList(fieldsToIgnore));
+    Map<String, Object> expectedStatsRow = copyWithoutFields(sourceStatsRow, ignoredFields);
     waitUntil(() -> assertThat(getTabColStats(ssmHive2DataSource))
         .singleElement()
-        .satisfies(row -> {
-          Arrays.stream(fieldsToIgnore).forEach(field -> {
-            sourceStatsRow.remove(field);
-            row.remove(field);
-          });
-          assertThat(row)
-              .usingRecursiveComparison()
-              .isEqualTo(sourceStatsRow);
-        }), DEFAULT_WAIT_PARAMS);
+        .satisfies(row -> assertThat(copyWithoutFields(row, ignoredFields))
+            .usingRecursiveComparison()
+            .isEqualTo(expectedStatsRow)), DEFAULT_WAIT_PARAMS);
+  }
+
+  private Map<String, Object> copyWithoutFields(Map<String, Object> row, Set<String> fields) {
+    Map<String, Object> copy = new LinkedHashMap<>(row);
+    copy.keySet().removeAll(fields);
+    return copy;
   }
 
   @Step("Wait for Hive metastore events to match expected set")
