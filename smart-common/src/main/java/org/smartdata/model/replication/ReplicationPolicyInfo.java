@@ -32,6 +32,7 @@ public class ReplicationPolicyInfo {
   private final Long id;
   private final String name;
   private final String description;
+  private final String owner;
   private final ReplicationPolicyStatus status;
   private final List<String> tags;
   private final ReplicationSource source;
@@ -39,6 +40,8 @@ public class ReplicationPolicyInfo {
   private final DataReplicationSettings dataReplication;
   private final MetadataReplicationSettings metadataReplication;
   private final ReplicationSchedule schedule;
+  /** Error of the last update of the policy rules, null if it was successful. */
+  private final String lastRuleError;
   private final Instant createTime;
   private final Instant updateTime;
 }

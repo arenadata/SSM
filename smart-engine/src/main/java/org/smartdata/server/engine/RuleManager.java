@@ -24,6 +24,7 @@ import org.smartdata.action.ActionRegistry;
 import org.smartdata.conf.SmartConfKeys;
 import org.smartdata.exception.NotFoundException;
 import org.smartdata.exception.SsmParseException;
+import org.smartdata.exception.StateTransitionException;
 import org.smartdata.hive.rule.HmsSyncOperationValidationPlugin;
 import org.smartdata.hive.rule.HmsSyncRulePlugin;
 import org.smartdata.metastore.MetaStore;
@@ -38,6 +39,7 @@ import org.smartdata.model.PathChecker;
 import org.smartdata.model.RuleInfo;
 import org.smartdata.model.RuleState;
 import org.smartdata.model.RulesInfo;
+import org.smartdata.model.replication.ReplicationPolicyRule;
 import org.smartdata.model.request.RuleSearchRequest;
 import org.smartdata.model.rule.RuleExecutorPlugin;
 import org.smartdata.model.rule.RulePluginManager;
@@ -167,7 +169,43 @@ public class RuleManager
               + "]");
     }
 
-    RuleTranslationResult tr = doCheckRule(rule);
+    RuleTranslationResult translationResult = translateRule(rule);
+    RuleInfo ruleInfo = validateAndInsertRule(rule, translationResult, initState,
+        smartPrincipalManager.getCurrentPrincipal().getName());
+    registerRule(ruleInfo, translationResult);
+    return ruleInfo.getId();
+  }
+
+  /**
+   * Validates and stores the policy rule in the {@link RuleState#NEW} state. Only the metastore is
+   * modified, so it can be called in a transaction. The rule is usable after {@link
+   * #registerPolicyRule} is called once the transaction is committed.
+   *
+   * @param owner user, on whose behalf the cmdlets of the rule are executed
+   */
+  @ReturnsAuditId
+  @Audit(objectType = RULE, operation = CREATE)
+  public long savePolicyRule(String rule, String owner) throws IOException {
+    return validateAndInsertRule(rule, translateRule(rule), RuleState.NEW, owner).getId();
+  }
+
+  /**
+   * Makes the saved rule available. Does nothing, if the rule is already registered.
+   */
+  public void registerPolicyRule(long ruleId) throws IOException {
+    if (mapRules.containsKey(ruleId)) {
+      return;
+    }
+    RuleInfo ruleInfo = metaStore.getRuleInfo(ruleId);
+    if (ruleInfo == null) {
+      throw new NotFoundException("Rule with ID = " + ruleId + " not found");
+    }
+    // translated first, so that an invalid rule isn't registered
+    registerRule(ruleInfo, translateRule(ruleInfo.getRuleText()));
+  }
+
+  private RuleInfo validateAndInsertRule(String rule, RuleTranslationResult tr,
+      RuleState initState, String owner) throws IOException {
     doCheckActions(tr.getCmdDescriptor());
 
     //check whitelist
@@ -176,20 +214,23 @@ public class RuleManager
     RuleInfo ruleInfo = RuleInfo.builder()
         .setRuleText(rule)
         .setState(initState)
-        .setOwner(smartPrincipalManager.getCurrentPrincipal().getName())
+        .setOwner(owner)
         .build();
 
     RulePluginManager.onAddingNewRule(ruleInfo, tr);
 
     metaStore.insertNewRule(ruleInfo);
+    return ruleInfo;
+  }
 
-    RuleInfoRepo infoRepo = new RuleInfoRepo(ruleInfo, metaStore, serverContext.getConf(), executorPlugins);
+  private void registerRule(RuleInfo ruleInfo, RuleTranslationResult translationResult)
+      throws IOException {
+    RuleInfoRepo infoRepo = new RuleInfoRepo(
+        ruleInfo, metaStore, serverContext.getConf(), executorPlugins);
     mapRules.put(ruleInfo.getId(), infoRepo);
     submitRuleToScheduler(infoRepo.launchExecutor(this));
 
-    RulePluginManager.onNewRuleAdded(ruleInfo, tr);
-
-    return ruleInfo.getId();
+    RulePluginManager.onNewRuleAdded(ruleInfo, translationResult);
   }
 
   private void doCheckActions(CmdletDescriptor cd) throws IOException {
@@ -204,13 +245,13 @@ public class RuleManager
     }
   }
 
-  private RuleTranslationResult doCheckRule(String rule) throws IOException {
+  public RuleTranslationResult translateRule(String rule) throws IOException {
     SmartRuleStringParser parser = new SmartRuleStringParser(rule, null, serverContext.getConf());
     return parser.translate();
   }
 
   public void checkRule(String rule) throws IOException {
-    doCheckRule(rule);
+    translateRule(rule);
   }
 
   public MetaStore getMetaStore() {
@@ -225,25 +266,59 @@ public class RuleManager
    */
   @Audit(objectType = RULE, operation = DELETE)
   public void deleteRule(@AuditId long ruleId, boolean dropPendingCmdlets) throws IOException {
+    checkNotPolicyRule(ruleId);
+    doDeleteRule(ruleId, dropPendingCmdlets);
+  }
+
+  /**
+   * Deletes the rule of the replication policy along with its cmdlets.
+   */
+  @Audit(objectType = RULE, operation = DELETE)
+  public void deletePolicyRule(@AuditId long ruleId) throws IOException {
+    doDeleteRule(ruleId, true);
+  }
+
+  private void doDeleteRule(long ruleId, boolean dropPendingCmdlets) throws IOException {
     RuleInfoRepo infoRepo = checkIfExists(ruleId);
-    try {
-      if (dropPendingCmdlets && getCmdletManager() != null) {
-        getCmdletManager().deleteCmdletByRule(ruleId);
-      }
-    } finally {
-      infoRepo.delete();
-      mapRules.remove(ruleId);
+    // stopped first, so it can't submit new cmdlets while the old ones are deleted
+    infoRepo.delete();
+    mapRules.remove(ruleId);
+    if (dropPendingCmdlets && getCmdletManager() != null) {
+      getCmdletManager().deleteCmdletByRule(ruleId);
     }
   }
 
   @Audit(objectType = RULE, operation = START)
   public void activateRule(@AuditId long ruleId) throws IOException {
+    checkNotPolicyRule(ruleId);
+    doActivateRule(ruleId);
+  }
+
+  @Audit(objectType = RULE, operation = START)
+  public void activatePolicyRule(@AuditId long ruleId) throws IOException {
+    doActivateRule(ruleId);
+  }
+
+  private void doActivateRule(long ruleId) throws IOException {
     RuleInfoRepo infoRepo = checkIfExists(ruleId);
     submitRuleToScheduler(infoRepo.activate(this));
   }
 
   @Audit(objectType = RULE, operation = STOP)
   public void disableRule(@AuditId long ruleId, boolean dropPendingCmdlets) throws IOException {
+    checkNotPolicyRule(ruleId);
+    doDisableRule(ruleId, dropPendingCmdlets);
+  }
+
+  /**
+   * Disables the rule of the replication policy and drops its unfinished cmdlets.
+   */
+  @Audit(objectType = RULE, operation = STOP)
+  public void disablePolicyRule(@AuditId long ruleId) throws IOException {
+    doDisableRule(ruleId, true);
+  }
+
+  private void doDisableRule(long ruleId, boolean dropPendingCmdlets) throws IOException {
     RuleInfoRepo infoRepo = checkIfExists(ruleId);
     infoRepo.disable();
     if (dropPendingCmdlets && getCmdletManager() != null) {
@@ -253,6 +328,22 @@ public class RuleManager
 
   public RulesInfo getRulesInfo() {
     return ruleDao.getRulesInfo();
+  }
+
+  /**
+   * Rules of the replication policies are changed only along with their policies.
+   */
+  private void checkNotPolicyRule(long ruleId) throws IOException {
+    Optional<ReplicationPolicyRule> policyRule;
+    try {
+      policyRule = metaStore.replicationPolicyRuleDao().getByRuleId(ruleId);
+    } catch (Exception e) {
+      throw new MetaStoreException(e);
+    }
+    if (policyRule.isPresent()) {
+      throw new StateTransitionException("Rule " + ruleId + " is managed by the replication policy "
+          + policyRule.get().getPolicyId() + " and can be changed only along with it");
+    }
   }
 
   private RuleInfoRepo checkIfExists(long ruleID) throws IOException {

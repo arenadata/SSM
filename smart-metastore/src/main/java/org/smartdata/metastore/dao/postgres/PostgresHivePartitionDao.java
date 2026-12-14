@@ -20,19 +20,27 @@ package org.smartdata.metastore.dao.postgres;
 import org.smartdata.hive.catalog.HivePartitionInfo;
 import org.smartdata.metastore.dao.AbstractDao;
 import org.smartdata.metastore.dao.HivePartitionDao;
+import org.smartdata.metastore.queries.MetastoreQuery;
+import org.smartdata.metastore.queries.expression.MetastoreQueryExpression;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
 import javax.sql.DataSource;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
 import static org.smartdata.hive.catalog.HiveCatalogDao.PARTITIONS_TABLE_NAME;
+import static org.smartdata.hive.catalog.HiveCatalogDao.TABLES_TABLE_NAME;
+import static org.smartdata.metastore.queries.MetastoreQuery.select;
+import static org.smartdata.metastore.queries.expression.MetastoreQueryDsl.in;
+import static org.smartdata.metastore.queries.sort.Sorting.ascending;
 import static org.smartdata.utils.PathUtil.addPathSeparator;
 
 public class PostgresHivePartitionDao extends AbstractDao implements HivePartitionDao {
@@ -60,6 +68,35 @@ public class PostgresHivePartitionDao extends AbstractDao implements HivePartiti
             + " WHERE " + DB_NAME_FIELD + " = ? AND " + TABLE_NAME_FIELD + " = ?"
             + " ORDER BY " + NAME_FIELD,
         this::mapRow, dbName, tableName);
+  }
+
+  @Override
+  public List<HivePartitionInfo> getLocatedOutsideTables(
+      Collection<String> dbNames, Collection<String> tableNames) {
+    // the empty list of databases isn't a filter
+    if (dbNames.isEmpty()) {
+      return Collections.emptyList();
+    }
+    MetastoreQuery query = select("p.*")
+        .from(tableName + " p")
+        .join(TABLES_TABLE_NAME + " t", Map.of(
+            "t." + DB_NAME_FIELD, "p." + DB_NAME_FIELD,
+            "t." + NAME_FIELD, "p." + TABLE_NAME_FIELD))
+        .where(
+            in("p." + DB_NAME_FIELD, new ArrayList<>(dbNames)),
+            // all the tables, if their names aren't specified
+            in("p." + TABLE_NAME_FIELD, new ArrayList<>(tableNames)),
+            isOutsideTable())
+        .orderBy(
+            ascending("p." + DB_NAME_FIELD),
+            ascending("p." + TABLE_NAME_FIELD),
+            ascending("p." + NAME_FIELD));
+    return namedJdbcTemplate.query(query.toSqlQuery(), query.getParameters(), this::mapRow);
+  }
+
+  private static MetastoreQueryExpression isOutsideTable() {
+    // all the stored locations end with the path separator
+    return () -> "NOT STARTS_WITH(p." + LOCATION_FIELD + ", t." + LOCATION_FIELD + ")";
   }
 
   @Override

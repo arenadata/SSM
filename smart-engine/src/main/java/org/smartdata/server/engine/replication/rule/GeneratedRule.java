@@ -18,14 +18,15 @@
 package org.smartdata.server.engine.replication.rule;
 
 import lombok.Value;
+import org.smartdata.model.replication.ReplicationRuleType;
 import org.smartdata.server.engine.replication.rule.dsl.SsmRule;
 
 @Value
 public class GeneratedRule {
   ReplicationRuleType type;
   /**
-   * Source replicated by the rule: database name for the metadata rules
-   * and root directory path for the data rules.
+   * Database name for the metadata rules, root directory for the data rules: with the trailing path
+   * separator, if the rule replicates the directory contents, without it, if the directory itself.
    */
   String source;
   SsmRule rule;

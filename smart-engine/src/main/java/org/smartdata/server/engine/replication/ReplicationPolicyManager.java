@@ -22,6 +22,7 @@ import org.smartdata.exception.NotFoundException;
 import org.smartdata.exception.StateTransitionException;
 import org.smartdata.metastore.MetaStore;
 import org.smartdata.metastore.dao.ReplicationPolicyDao;
+import org.smartdata.metastore.dao.ReplicationPolicyRuleDao;
 import org.smartdata.metastore.dao.Searchable;
 import org.smartdata.metastore.dao.SearchableService;
 import org.smartdata.metastore.model.SearchResult;
@@ -36,11 +37,17 @@ import org.smartdata.security.SmartPrincipalManager;
 import org.smartdata.server.engine.ClusterListener;
 import org.smartdata.server.engine.ClusterManager;
 import org.smartdata.server.engine.HiveCatalogManager;
+import org.smartdata.server.engine.RuleManager;
+import org.smartdata.server.engine.ServerContext;
 import org.smartdata.server.engine.audit.AuditService;
 import org.smartdata.server.engine.audit.Auditable;
 import org.smartdata.server.engine.audit.aspect.Audit;
 import org.smartdata.server.engine.audit.aspect.AuditId;
 import org.smartdata.server.engine.audit.aspect.ReturnsAuditId;
+import org.smartdata.server.engine.replication.rule.MetastoreReplicationSourceCatalog;
+import org.smartdata.server.engine.replication.rule.ReplicationRootsResolver;
+import org.smartdata.server.engine.replication.rule.ReplicationRuleGenerator;
+import org.smartdata.server.engine.replication.rule.SourceNameserviceResolver;
 import org.springframework.dao.DuplicateKeyException;
 
 import java.io.IOException;
@@ -50,6 +57,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.stream.Collectors;
@@ -75,33 +84,66 @@ public class ReplicationPolicyManager implements ClusterListener, Auditable {
   private static final Set<ReplicationPolicyStatus> NOT_COMPLETED_STATUSES =
       EnumSet.of(CREATED, ACTIVE, PAUSED);
 
+  private static final Set<ReplicationPolicyStatus> EDITABLE_STATUSES = EnumSet.of(CREATED, PAUSED);
+  // statuses of the policies whose rules may already be launched
+  private static final Set<ReplicationPolicyStatus> LAUNCHED_STATUSES = EnumSet.of(ACTIVE, PAUSED);
+
+  private final MetaStore metaStore;
   private final ReplicationPolicyDao policyDao;
+  private final ReplicationPolicyRuleDao policyRuleDao;
+  private final ClusterManager clusterManager;
+  private final HiveCatalogManager hiveCatalogManager;
   private final ReplicationPolicyValidator validator;
+  private final ReplicationPolicyRuleUpdater ruleUpdater;
+  private final ReplicationPolicyOverlapValidator overlapValidator;
+  private final ReplicationPolicyRuleSynchronizer ruleSynchronizer;
   private final AuditService auditService;
   private final SmartPrincipalManager principalManager;
   private final Searchable<ReplicationPolicySearchRequest, ReplicationPolicyInfo,
       ReplicationPolicySortField> searchService;
   private final Clock clock;
+  // launched one by one, so that overlapping policies can't be launched together
+  private final Object launchLock = new Object();
 
   public ReplicationPolicyManager(
-      MetaStore metaStore,
+      ServerContext context,
       ClusterManager clusterManager,
       HiveCatalogManager hiveCatalogManager,
+      RuleManager ruleManager,
+      ReplicationPolicyRuleSynchronizer ruleSynchronizer,
       AuditService auditService,
       SmartPrincipalManager principalManager) {
-    this(metaStore.replicationPolicyDao(), clusterManager, hiveCatalogManager,
+    this(context, clusterManager, hiveCatalogManager, ruleManager, ruleSynchronizer,
         auditService, principalManager, Clock.systemUTC());
   }
 
   public ReplicationPolicyManager(
-      ReplicationPolicyDao policyDao,
+      ServerContext context,
       ClusterManager clusterManager,
       HiveCatalogManager hiveCatalogManager,
+      RuleManager ruleManager,
+      ReplicationPolicyRuleSynchronizer ruleSynchronizer,
       AuditService auditService,
       SmartPrincipalManager principalManager,
       Clock clock) {
-    this.policyDao = policyDao;
+    this.metaStore = context.getMetaStore();
+    this.policyDao = metaStore.replicationPolicyDao();
+    this.policyRuleDao = metaStore.replicationPolicyRuleDao();
+    this.clusterManager = clusterManager;
+    this.hiveCatalogManager = hiveCatalogManager;
+    this.ruleSynchronizer = ruleSynchronizer;
     this.validator = new ReplicationPolicyValidator(clusterManager, hiveCatalogManager);
+    this.overlapValidator = new ReplicationPolicyOverlapValidator(policyRuleDao, ruleManager);
+    this.ruleUpdater = new ReplicationPolicyRuleUpdater(
+        policyRuleDao,
+        new ReplicationPolicyRuleReader(policyRuleDao, metaStore.ruleDao()),
+        metaStore.hmsSyncProgressDao(),
+        ruleManager,
+        new ReplicationRootsResolver(new MetastoreReplicationSourceCatalog(
+            metaStore.hiveDatabaseDao(), metaStore.hiveTableDao(), metaStore.hivePartitionDao())),
+        new SourceNameserviceResolver(context.getConf()),
+        new ReplicationRuleGenerator(),
+        clock);
     this.auditService = auditService;
     this.principalManager = principalManager;
     this.searchService = new SearchableService<>(policyDao, "replication policies");
@@ -128,12 +170,15 @@ public class ReplicationPolicyManager implements ClusterListener, Auditable {
   }
 
   /**
-   * Creates the policy in the {@link ReplicationPolicyStatus#CREATED} status.
+   * Creates the policy in the {@link ReplicationPolicyStatus#CREATED} status along with its rules,
+   * which aren't launched until the policy is started.
    *
-   * @param policy policy settings. Id, status and timestamps are ignored.
+   * @param policy policy settings. Id, owner, status and timestamps are ignored.
    */
   public ReplicationPolicyInfo createPolicy(ReplicationPolicyInfo policy) throws IOException {
-    return getPolicy(insertPolicy(policy));
+    long id = insertPolicy(policy);
+    ruleSynchronizer.synchronize(id);
+    return getPolicy(id);
   }
 
   /**
@@ -142,33 +187,47 @@ public class ReplicationPolicyManager implements ClusterListener, Auditable {
   @ReturnsAuditId
   @Audit(objectType = REPLICATION_POLICY, operation = CREATE, transactional = true)
   private long insertPolicy(ReplicationPolicyInfo policy) throws IOException {
+    if (!hiveCatalogManager.isInitialized()) {
+      throw new StateTransitionException("Replication policies can't be created, "
+          + "until the databases and tables of the source Hive are fetched");
+    }
+
     Instant now = clock.instant();
     ReplicationPolicyInfo newPolicy = validator.validate(ReplicationPolicyInfo.builder()
+            .owner(currentUser())
             .status(CREATED)
             .createTime(now)
             .updateTime(now)
             .build(), policy);
 
-    // TODO ADH-9760 generate the policy rules in the same transaction with the policy creation:
-    //  - hms-sync rule per source database, if the metadata replication is enabled;
-    //  - sync rule per non-overlapping source root directory, collected from the
-    //    Hive catalog locations of the selected entities, if the data replication is enabled.
-    return executeDbOperation(
+    long id = executeDbOperation(
         () -> policyDao.insert(newPolicy), "Error creating policy " + newPolicy.getName());
+    updateRules(newPolicy.toBuilder().id(id).build());
+    return id;
   }
 
   /**
-   * Updates settings of the policy, which isn't {@link ReplicationPolicyStatus#COMPLETED completed}.
-   * The validator locks the target cluster until the policy update is committed.
+   * Updates settings of the policy, which is neither {@link ReplicationPolicyStatus#ACTIVE running}
+   * nor {@link ReplicationPolicyStatus#COMPLETED completed}.
    *
-   * @param policy new policy settings. Id, status and timestamps are ignored.
+   * @param policy new policy settings. Id, owner, status and timestamps are ignored.
+   */
+  public ReplicationPolicyInfo updatePolicy(long id, ReplicationPolicyInfo policy)
+      throws IOException {
+    updatePolicySettings(id, policy);
+    ruleSynchronizer.synchronize(id);
+    return getPolicy(id);
+  }
+
+  /**
+   * The validator locks the target cluster until the policy update is committed.
    */
   @Audit(objectType = REPLICATION_POLICY, operation = UPDATE, transactional = true)
-  public ReplicationPolicyInfo updatePolicy(@AuditId long id, ReplicationPolicyInfo policy)
+  private void updatePolicySettings(@AuditId long id, ReplicationPolicyInfo policy)
       throws IOException {
-    ReplicationPolicyInfo oldPolicy = getPolicy(id);
-    if (oldPolicy.getStatus() == COMPLETED) {
-      throw completedPolicyUpdateException(id);
+    ReplicationPolicyInfo oldPolicy = getPolicyForUpdate(id);
+    if (!EDITABLE_STATUSES.contains(oldPolicy.getStatus())) {
+      throw policyUpdateException(oldPolicy);
     }
 
     ReplicationPolicyInfo updatedPolicy = validator.validate(oldPolicy, policy)
@@ -176,48 +235,64 @@ public class ReplicationPolicyManager implements ClusterListener, Auditable {
         .updateTime(clock.instant())
         .build();
 
-    // TODO ADH-9760 update the policy rules keeping their state:
-    //  - if only the replication settings are changed (events, preserved attributes,
-    //    cascade, schedule), then disable the rules, update their text and restore the state,
-    //    so that the hms-sync rules keep their progress;
-    //  - if the replication scope is changed (target cluster, databases, tables),
-    //    then delete the obsolete rules and generate the new ones.
-    // the status isn't overwritten, since it could be changed concurrently
-    boolean updated = executeDbOperation(
-        () -> policyDao.updateSettings(updatedPolicy, NOT_COMPLETED_STATUSES),
+    executeDbOperation(() -> policyDao.updateSettings(updatedPolicy, EDITABLE_STATUSES),
         "Error updating policy " + id);
-    if (!updated) {
-      throw completedPolicyUpdateException(id);
+    if (isReplicationChanged(oldPolicy, updatedPolicy)) {
+      updateRules(oldPolicy, updatedPolicy);
     }
-    return getPolicy(id);
   }
 
   /**
    * Launches the created or resumes the paused policy.
    */
+  public void startPolicy(long id) throws IOException {
+    synchronized (launchLock) {
+      launchPolicy(id);
+    }
+    ruleSynchronizer.synchronize(id);
+  }
+
   @Audit(objectType = REPLICATION_POLICY, operation = START, transactional = true)
-  public void startPolicy(@AuditId long id) throws IOException {
-    // TODO ADH-9760: activate the policy rules
-    changeStatus(id, EnumSet.of(CREATED, PAUSED), ACTIVE);
+  private void launchPolicy(@AuditId long id) throws IOException {
+    ReplicationPolicyInfo policy = changeStatus(id, EnumSet.of(CREATED, PAUSED), ACTIVE);
+    // source locations or the target cluster may have changed since the rules were generated
+    updateRules(policy);
+    overlapValidator.validateLaunch(id, searchPolicies(
+        ReplicationPolicySearchRequest.builder().statuses(Collections.singletonList(ACTIVE))));
+  }
+
+  /**
+   * Stops the policy, dropping its unfinished operations, which are resubmitted once it's started
+   * again.
+   */
+  public void pausePolicy(long id) throws IOException {
+    stopPolicy(id);
+    ruleSynchronizer.synchronize(id);
   }
 
   @Audit(objectType = REPLICATION_POLICY, operation = STOP, transactional = true)
-  public void pausePolicy(@AuditId long id) throws IOException {
-    // TODO ADH-9760: disable the policy rules dropping their pending cmdlets
+  private void stopPolicy(@AuditId long id) throws IOException {
     changeStatus(id, EnumSet.of(ACTIVE), PAUSED);
   }
 
   /**
    * Finishes the policy, after which it can't be launched or modified anymore.
+   * Rules of the policy are deleted.
    */
+  public void completePolicy(long id) throws IOException {
+    finishPolicy(id);
+    ruleSynchronizer.synchronize(id);
+  }
+
   @Audit(objectType = REPLICATION_POLICY, operation = DELETE, transactional = true)
-  public void completePolicy(@AuditId long id) throws IOException {
-    // TODO ADH-9760: delete the policy rules dropping their pending cmdlets
+  private void finishPolicy(@AuditId long id) throws IOException {
     changeStatus(id, NOT_COMPLETED_STATUSES, COMPLETED);
+    ruleUpdater.markRulesObsolete(id);
   }
 
   /**
-   * Prevents removing Hive Thrift URI used for the metadata replication.
+   * Prevents changing the target of the launched policies and removing the Hive Thrift URI used by
+   * metadata replication. Rules of the policies not launched yet are updated on launch.
    */
   @Override
   public void beforeClusterUpdate(ClusterInfo oldCluster, ClusterInfo newCluster)
@@ -234,8 +309,16 @@ public class ReplicationPolicyManager implements ClusterListener, Auditable {
       }
     }
 
-    // TODO update rules of the cluster policies if the cluster URIs
-    //  or HDFS nameservice are changed
+    if (isReplicationTargetChanged(oldCluster, newCluster)) {
+      List<ReplicationPolicyInfo> launchedPolicies =
+          getNotCompletedPolicies(newCluster.getId()).stream()
+              .filter(policy -> LAUNCHED_STATUSES.contains(policy.getStatus()))
+              .collect(Collectors.toList());
+      if (!launchedPolicies.isEmpty()) {
+        throw new IllegalArgumentException("URIs and nameservice of the cluster can't be changed, "
+            + "because it's used by the launched policies: " + policyNames(launchedPolicies));
+      }
+    }
   }
 
   /**
@@ -262,11 +345,47 @@ public class ReplicationPolicyManager implements ClusterListener, Auditable {
   }
 
   private List<ReplicationPolicyInfo> getNotCompletedPolicies(long clusterId) throws IOException {
-    ReplicationPolicySearchRequest searchRequest = ReplicationPolicySearchRequest.builder()
+    return searchPolicies(ReplicationPolicySearchRequest.builder()
         .targetClusterIds(Collections.singletonList(clusterId))
-        .statuses(new ArrayList<>(NOT_COMPLETED_STATUSES))
-        .build();
-    return searchService.search(searchRequest);
+        .statuses(new ArrayList<>(NOT_COMPLETED_STATUSES)));
+  }
+
+  private List<ReplicationPolicyInfo> searchPolicies(
+      ReplicationPolicySearchRequest.Builder searchRequest) throws IOException {
+    return searchService.search(searchRequest.build());
+  }
+
+  private void updateRules(ReplicationPolicyInfo policy) throws IOException {
+    updateRules(policy, policy);
+  }
+
+  private void updateRules(ReplicationPolicyInfo previousPolicy, ReplicationPolicyInfo policy)
+      throws IOException {
+    // the owner is unknown for the policies created before it was stored
+    String ruleOwner = Optional.ofNullable(policy.getOwner()).orElseGet(this::currentUser);
+    // the lock prevents concurrent changes of the cluster URIs
+    ClusterInfo targetCluster = clusterManager.getClusterForUpdate(policy.getTargetClusterId());
+    ruleUpdater.updateRules(previousPolicy, policy, targetCluster, ruleOwner);
+  }
+
+  private String currentUser() {
+    return principalManager.getCurrentPrincipal().getName();
+  }
+
+  private static boolean isReplicationChanged(
+      ReplicationPolicyInfo oldPolicy, ReplicationPolicyInfo newPolicy) {
+    return !(Objects.equals(oldPolicy.getSource(), newPolicy.getSource())
+        && Objects.equals(oldPolicy.getTargetClusterId(), newPolicy.getTargetClusterId())
+        && Objects.equals(oldPolicy.getDataReplication(), newPolicy.getDataReplication())
+        && Objects.equals(oldPolicy.getMetadataReplication(), newPolicy.getMetadataReplication())
+        && Objects.equals(oldPolicy.getSchedule(), newPolicy.getSchedule()));
+  }
+
+  private static boolean isReplicationTargetChanged(
+      ClusterInfo oldCluster, ClusterInfo newCluster) {
+    return !(Objects.equals(oldCluster.getHdfsUri(), newCluster.getHdfsUri())
+        && Objects.equals(oldCluster.getHiveThriftUri(), newCluster.getHiveThriftUri())
+        && Objects.equals(oldCluster.getHdfsNameservice(), newCluster.getHdfsNameservice()));
   }
 
   private static List<String> policyNames(List<ReplicationPolicyInfo> policies) {
@@ -275,26 +394,34 @@ public class ReplicationPolicyManager implements ClusterListener, Auditable {
         .collect(Collectors.toList());
   }
 
-  private void changeStatus(
+  /**
+   * Fetches the policy, locking it against concurrent changes until the end of the transaction.
+   */
+  private ReplicationPolicyInfo getPolicyForUpdate(long id) throws IOException {
+    return executeDbOperation(
+        () -> policyDao.getByIdForUpdate(id), "Error fetching policy " + id)
+        .orElseThrow(() -> NotFoundException.forIdentifiableEntity("Replication policy", id));
+  }
+
+  private ReplicationPolicyInfo changeStatus(
       long id,
       Set<ReplicationPolicyStatus> allowedStatuses,
       ReplicationPolicyStatus newStatus) throws IOException {
-    ReplicationPolicyStatus oldStatus = getPolicy(id).getStatus();
-    if (!allowedStatuses.contains(oldStatus)) {
-      throw StateTransitionException.forReplicationPolicy(oldStatus, newStatus);
+    ReplicationPolicyInfo policy = getPolicyForUpdate(id);
+    if (!allowedStatuses.contains(policy.getStatus())) {
+      throw StateTransitionException.forReplicationPolicy(policy.getStatus(), newStatus);
     }
 
-    // the status is checked again on the update, since it could be changed concurrently
-    boolean updated = executeDbOperation(
+    executeDbOperation(
         () -> policyDao.updateStatus(id, allowedStatuses, newStatus, clock.instant()),
         "Error updating policy " + id);
-    if (!updated) {
-      throw StateTransitionException.forReplicationPolicy(getPolicy(id).getStatus(), newStatus);
-    }
+    return policy;
   }
 
-  private static StateTransitionException completedPolicyUpdateException(long id) {
-    return new StateTransitionException("Completed replication policy can't be updated: " + id);
+  private static StateTransitionException policyUpdateException(ReplicationPolicyInfo policy) {
+    return new StateTransitionException(policy.getStatus() == ACTIVE
+        ? "Active replication policy can't be updated, pause it first: " + policy.getId()
+        : "Completed replication policy can't be updated: " + policy.getId());
   }
 
   private <T> T executeDbOperation(Callable<T> operation, String errorMessage)

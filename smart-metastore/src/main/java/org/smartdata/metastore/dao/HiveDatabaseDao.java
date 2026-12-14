@@ -21,12 +21,16 @@ import org.smartdata.hive.catalog.HiveDatabaseInfo;
 import org.smartdata.hive.catalog.HiveDatabaseSearchRequest;
 import org.smartdata.metastore.queries.sort.HiveDatabaseSortField;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 public interface HiveDatabaseDao
     extends Searchable<HiveDatabaseSearchRequest, HiveDatabaseInfo, HiveDatabaseSortField> {
 
   Optional<HiveDatabaseInfo> getByName(String name);
+
+  List<HiveDatabaseInfo> getByNames(Collection<String> names);
 
   void upsert(HiveDatabaseInfo database);
 

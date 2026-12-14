@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+        http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="2026.12.14_001" author="tmanasyan">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <tableExists tableName="replication_policy_rule"/>
+            </not>
+        </preConditions>
+        <createTable tableName="replication_policy_rule">
+            <!-- there is no foreign key to the rule, since the rule is deleted before the link -->
+            <column name="rule_id" type="BIGINT">
+                <constraints nullable="false" primaryKey="true"/>
+            </column>
+            <column name="policy_id" type="BIGINT">
+                <constraints nullable="false"
+                             foreignKeyName="replication_policy_rule_policy_id_fkey"
+                             references="replication_policy(id)"/>
+            </column>
+            <column name="type" type="VARCHAR(32)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="source" type="TEXT">
+                <constraints nullable="false"/>
+            </column>
+            <column name="obsolete_since" type="BIGINT"/>
+        </createTable>
+        <!-- the rules of the policy are fetched including the obsolete ones -->
+        <createIndex tableName="replication_policy_rule"
+                     indexName="replication_policy_rule_policy_id_idx">
+            <column name="policy_id"/>
+        </createIndex>
+    </changeSet>
+
+    <!-- modifySql changes all the statements of the changeSet, so the index has its own changeSet -->
+    <changeSet id="2026.12.14_002" author="tmanasyan">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <indexExists tableName="replication_policy_rule"
+                             indexName="replication_policy_rule_actual_idx"/>
+            </not>
+        </preConditions>
+        <!-- obsolete rules can be replaced with the new ones before their deletion -->
+        <createIndex tableName="replication_policy_rule"
+                     indexName="replication_policy_rule_actual_idx"
+                     unique="true">
+            <column name="policy_id"/>
+            <column name="type"/>
+            <column name="source"/>
+        </createIndex>
+        <modifySql dbms="postgresql">
+            <append value=" WHERE obsolete_since IS NULL"/>
+        </modifySql>
+    </changeSet>
+
+    <changeSet id="2026.12.14_003" author="tmanasyan">
+        <preConditions onFail="MARK_RAN">
+            <not>
+                <columnExists tableName="replication_policy" columnName="owner"/>
+            </not>
+        </preConditions>
+        <addColumn tableName="replication_policy">
+            <column name="owner" type="VARCHAR(255)"/>
+            <column name="last_rule_error" type="TEXT"/>
+        </addColumn>
+    </changeSet>
+
+</databaseChangeLog>

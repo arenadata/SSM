@@ -739,6 +739,11 @@ public class HmsSyncSchedulerTest {
     }
 
     @Override
+    public Optional<Long> getLastHandledEventId(long ruleId) {
+      return Optional.ofNullable(progressMap.get(ruleId));
+    }
+
+    @Override
     public void upsert(Map<Long, Long> ruleProgress) {
       progressMap.putAll(ruleProgress);
     }

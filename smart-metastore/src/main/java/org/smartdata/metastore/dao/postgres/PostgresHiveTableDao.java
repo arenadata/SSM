@@ -29,7 +29,11 @@ import javax.sql.DataSource;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -68,6 +72,21 @@ public class PostgresHiveTableDao
             equal(NAME_FIELD, name)
         );
     return executeSingle(query);
+  }
+
+  @Override
+  public List<HiveTableInfo> getByNames(Collection<String> dbNames, Collection<String> names) {
+    // the empty list of databases isn't a filter
+    if (dbNames.isEmpty()) {
+      return Collections.emptyList();
+    }
+    MetastoreQuery query = selectAll()
+        .from(tableName)
+        .where(
+            in(DB_NAME_FIELD, new ArrayList<>(dbNames)),
+            in(NAME_FIELD, new ArrayList<>(names))
+        );
+    return executeQuery(query);
   }
 
   @Override

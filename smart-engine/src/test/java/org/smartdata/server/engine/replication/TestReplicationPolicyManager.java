@@ -22,11 +22,7 @@ import org.junit.Test;
 import org.junit.function.ThrowingRunnable;
 import org.smartdata.exception.NotFoundException;
 import org.smartdata.exception.StateTransitionException;
-import org.smartdata.hive.catalog.HiveDatabaseInfo;
-import org.smartdata.hive.catalog.HiveTableInfo;
-import org.smartdata.metastore.TestDaoBase;
 import org.smartdata.metastore.dao.ClusterDao;
-import org.smartdata.metastore.dao.ReplicationPolicyDao;
 import org.smartdata.model.ClusterInfo;
 import org.smartdata.model.ClusterStatus;
 import org.smartdata.model.FileDiffType;
@@ -40,15 +36,8 @@ import org.smartdata.model.replication.ReplicationScheduleType;
 import org.smartdata.model.replication.ReplicationSource;
 import org.smartdata.model.replication.SourceTable;
 import org.smartdata.security.AnonymousDefaultPrincipalProvider;
-import org.smartdata.security.SmartPrincipalManager;
-import org.smartdata.security.ThreadScopeSmartPrincipalManager;
-import org.smartdata.server.engine.ClusterManager;
-import org.smartdata.server.engine.HiveCatalogManager;
-import org.smartdata.server.engine.audit.AuditService;
 
-import java.time.Clock;
 import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -65,44 +54,15 @@ import static org.smartdata.model.replication.ReplicationPolicyStatus.COMPLETED;
 import static org.smartdata.model.replication.ReplicationPolicyStatus.CREATED;
 import static org.smartdata.model.replication.ReplicationPolicyStatus.PAUSED;
 
-public class TestReplicationPolicyManager extends TestDaoBase {
+public class TestReplicationPolicyManager extends ReplicationPolicyTestBase {
   private static final Instant UPDATE_TIME = Instant.ofEpochMilli(2000L);
+  private static final String OWNER = new AnonymousDefaultPrincipalProvider().provide().getName();
 
-  private ReplicationPolicyDao policyDao;
   private ClusterDao clusterDao;
-  private AuditService auditService;
-  private SmartPrincipalManager principalManager;
-  private ClusterManager clusterManager;
-  private ReplicationPolicyManager policyManager;
-  private long clusterId;
 
   @Before
   public void init() {
-    policyDao = daoProvider.replicationPolicyDao();
     clusterDao = daoProvider.clusterDao();
-    auditService = new AuditService(
-        daoProvider.userActivityDao(), metaStore.transactionManager());
-    principalManager = new ThreadScopeSmartPrincipalManager(
-        new AnonymousDefaultPrincipalProvider());
-    clusterManager = new ClusterManager(clusterDao, auditService, principalManager,
-        Clock.fixed(CREATE_TIME, ZoneOffset.UTC));
-    policyManager = managerAt(CREATE_TIME);
-    clusterManager.addListener(policyManager);
-    clusterId = clusterDao.insert(cluster("backup").build());
-
-    for (String dbName : Arrays.asList("db1", "db2")) {
-      daoProvider.hiveDatabaseDao().upsert(HiveDatabaseInfo.builder()
-          .name(dbName)
-          .location("hdfs://ns1/warehouse/" + dbName)
-          .build());
-      for (String tableName : Arrays.asList("sales", "clients")) {
-        daoProvider.hiveTableDao().upsert(HiveTableInfo.builder()
-            .dbName(dbName)
-            .name(tableName)
-            .location("hdfs://ns1/warehouse/" + dbName + "/" + tableName)
-            .build());
-      }
-    }
   }
 
   @Test
@@ -139,6 +99,7 @@ public class TestReplicationPolicyManager extends TestDaoBase {
 
     ReplicationPolicyInfo expectedPolicy = policy("sales", clusterId, "db1")
         .id(policy.getId())
+        .owner(OWNER)
         .tags(Arrays.asList("finance", "prod"))
         .source(ReplicationSource.builder()
             .databases(Arrays.asList("db1", "db2"))
@@ -184,6 +145,7 @@ public class TestReplicationPolicyManager extends TestDaoBase {
     ReplicationPolicyInfo expectedPolicy = ReplicationPolicyInfo.builder()
         .id(policy.getId())
         .name("sales")
+        .owner(OWNER)
         .status(CREATED)
         .source(ReplicationSource.builder()
             .databases(Collections.singletonList("db1"))
@@ -286,6 +248,15 @@ public class TestReplicationPolicyManager extends TestDaoBase {
   }
 
   @Test
+  public void testCreatePolicyWithNotInitializedCatalog() throws Exception {
+    daoProvider.systemInfoDao().delete("hive.catalog.initialized");
+
+    assertThrows(StateTransitionException.class,
+        () -> policyManager.createPolicy(policy("sales", clusterId, "db1").build()));
+    assertEquals(0L, policyManager.getPoliciesInfo().getTotalPolicies());
+  }
+
+  @Test
   public void testGetUnknownPolicy() {
     assertThrows(NotFoundException.class, () -> policyManager.getPolicy(1L));
   }
@@ -294,17 +265,18 @@ public class TestReplicationPolicyManager extends TestDaoBase {
   public void testUpdatePolicy() throws Exception {
     ReplicationPolicyInfo policy = policyManager.createPolicy(
         policy("sales", clusterId, "db1").build());
-    policyManager.startPolicy(policy.getId());
 
     ReplicationPolicyInfo updatedPolicy = managerAt(UPDATE_TIME).updatePolicy(policy.getId(),
         policy("sales_v2", clusterId, "db2")
             .tags(Collections.singletonList("prod"))
+            // should be ignored
             .status(COMPLETED)
+            .owner("another_user")
             .build());
 
     ReplicationPolicyInfo expectedPolicy = policy("sales_v2", clusterId, "db2")
         .id(policy.getId())
-        .status(ACTIVE)
+        .owner(OWNER)
         .tags(Collections.singletonList("prod"))
         .updateTime(UPDATE_TIME)
         .build();
@@ -335,6 +307,10 @@ public class TestReplicationPolicyManager extends TestDaoBase {
 
     policyManager.startPolicy(id);
     assertStatus(id, ACTIVE);
+    // the policy should be paused before the update
+    assertStatusTransitionFails(() -> policyManager.updatePolicy(
+        id, policy("sales_v2", clusterId, "db1").build()));
+    assertEquals("sales", policyManager.getPolicy(id).getName());
 
     policyManager.completePolicy(id);
     assertStatus(id, COMPLETED);
@@ -412,6 +388,27 @@ public class TestReplicationPolicyManager extends TestDaoBase {
     assertNull(clusterManager.getCluster(clusterId).getHiveThriftUri());
   }
 
+  @Test
+  public void testUpdateUrisOfClusterWithLaunchedPolicies() throws Exception {
+    long policyId = policyManager.createPolicy(policy("sales", clusterId, "db1").build()).getId();
+    ClusterInfo clusterWithNewUri = cluster("backup").hdfsUri("hdfs://new").build();
+    // rules of the not launched policies are updated on the launch
+    clusterManager.updateCluster(clusterId, clusterWithNewUri);
+
+    policyManager.startPolicy(policyId);
+    assertThrows(IllegalArgumentException.class,
+        () -> clusterManager.updateCluster(clusterId, cluster("backup").build()));
+    policyManager.pausePolicy(policyId);
+    assertThrows(IllegalArgumentException.class,
+        () -> clusterManager.updateCluster(clusterId, cluster("backup").build()));
+    // the name isn't used by the rules
+    clusterManager.updateCluster(clusterId, clusterWithNewUri.toBuilder().name("renamed").build());
+
+    policyManager.completePolicy(policyId);
+    clusterManager.updateCluster(clusterId, cluster("backup").build());
+    assertEquals("hdfs://backup", clusterManager.getCluster(clusterId).getHdfsUri());
+  }
+
   private void assertInvalid(UnaryOperator<ReplicationPolicyInfo.Builder> policyModifier) {
     ReplicationPolicyInfo policy = policyModifier.apply(
         policy("sales", clusterId, "db1")).build();
@@ -424,12 +421,6 @@ public class TestReplicationPolicyManager extends TestDaoBase {
 
   private void assertStatus(long id, ReplicationPolicyStatus expectedStatus) throws Exception {
     assertEquals(expectedStatus, policyManager.getPolicy(id).getStatus());
-  }
-
-  private ReplicationPolicyManager managerAt(Instant now) {
-    return new ReplicationPolicyManager(policyDao, clusterManager,
-        new HiveCatalogManager(daoProvider.hiveDatabaseDao(), daoProvider.hiveTableDao()),
-        auditService, principalManager, Clock.fixed(now, ZoneOffset.UTC));
   }
 
   private static ReplicationSource.Builder source() {

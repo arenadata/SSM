@@ -74,6 +74,7 @@ public class PostgresReplicationPolicyDao extends SearchableAbstractDao<
   private static final String ID_FIELD = "id";
   private static final String NAME_FIELD = "name";
   private static final String DESCRIPTION_FIELD = "description";
+  private static final String OWNER_FIELD = "owner";
   private static final String STATUS_FIELD = "status";
   private static final String TARGET_CLUSTER_ID_FIELD = "target_cluster_id";
   private static final String TAGS_FIELD = "tags";
@@ -91,6 +92,7 @@ public class PostgresReplicationPolicyDao extends SearchableAbstractDao<
   private static final String SCHEDULE_INTERVAL_FIELD = "schedule_interval";
   private static final String SCHEDULE_START_TIME_FIELD = "schedule_start_time";
   private static final String SCHEDULE_END_TIME_FIELD = "schedule_end_time";
+  private static final String LAST_RULE_ERROR_FIELD = "last_rule_error";
   private static final String CREATE_TIME_FIELD = "create_time";
   private static final String UPDATE_TIME_FIELD = "update_time";
 
@@ -116,6 +118,18 @@ public class PostgresReplicationPolicyDao extends SearchableAbstractDao<
   }
 
   @Override
+  public Optional<ReplicationPolicyInfo> getByIdForUpdate(long id) {
+    return executeSingle(
+        selectAll()
+            .from(TABLE_NAME)
+            .where(
+                equal(ID_FIELD, id)
+            )
+            .forUpdate()
+    );
+  }
+
+  @Override
   public long insert(ReplicationPolicyInfo policy) {
     return simpleJdbcInsert()
         .usingGeneratedKeyColumns(ID_FIELD)
@@ -128,6 +142,7 @@ public class PostgresReplicationPolicyDao extends SearchableAbstractDao<
       ReplicationPolicyInfo policy, Set<ReplicationPolicyStatus> expectedStatuses) {
     Map<String, Object> properties = toMap(policy);
     properties.remove(STATUS_FIELD);
+    properties.remove(LAST_RULE_ERROR_FIELD);
     properties.remove(CREATE_TIME_FIELD);
     return updateWithExpectedStatuses(properties, policy.getId(), expectedStatuses);
   }
@@ -139,6 +154,12 @@ public class PostgresReplicationPolicyDao extends SearchableAbstractDao<
     properties.put(STATUS_FIELD, newStatus.name());
     properties.put(UPDATE_TIME_FIELD, updateTime.toEpochMilli());
     return updateWithExpectedStatuses(properties, id, expectedStatuses);
+  }
+
+  @Override
+  public void updateLastRuleError(long id, String error) {
+    updateIncludingNulls(
+        Collections.singletonMap(LAST_RULE_ERROR_FIELD, error), ID_FIELD + " = ?", id);
   }
 
   @Override
@@ -177,6 +198,7 @@ public class PostgresReplicationPolicyDao extends SearchableAbstractDao<
         .id(resultSet.getLong(ID_FIELD))
         .name(resultSet.getString(NAME_FIELD))
         .description(resultSet.getString(DESCRIPTION_FIELD))
+        .owner(resultSet.getString(OWNER_FIELD))
         .status(ReplicationPolicyStatus.valueOf(resultSet.getString(STATUS_FIELD)))
         .tags(getStrings(resultSet, TAGS_FIELD))
         .source(mapSource(resultSet))
@@ -184,6 +206,7 @@ public class PostgresReplicationPolicyDao extends SearchableAbstractDao<
         .dataReplication(mapDataReplication(resultSet))
         .metadataReplication(mapMetadataReplication(resultSet))
         .schedule(mapSchedule(resultSet))
+        .lastRuleError(resultSet.getString(LAST_RULE_ERROR_FIELD))
         .createTime(Instant.ofEpochMilli(resultSet.getLong(CREATE_TIME_FIELD)))
         .updateTime(Instant.ofEpochMilli(resultSet.getLong(UPDATE_TIME_FIELD)))
         .build();
@@ -268,6 +291,7 @@ public class PostgresReplicationPolicyDao extends SearchableAbstractDao<
     Map<String, Object> parameters = new HashMap<>();
     parameters.put(NAME_FIELD, policy.getName());
     parameters.put(DESCRIPTION_FIELD, policy.getDescription());
+    parameters.put(OWNER_FIELD, policy.getOwner());
     parameters.put(STATUS_FIELD, policy.getStatus().name());
     parameters.put(TARGET_CLUSTER_ID_FIELD, policy.getTargetClusterId());
     parameters.put(TAGS_FIELD, toArray(policy.getTags()));
@@ -294,6 +318,7 @@ public class PostgresReplicationPolicyDao extends SearchableAbstractDao<
     parameters.put(SCHEDULE_START_TIME_FIELD, toEpochMilli(schedule.getStartTime()));
     parameters.put(SCHEDULE_END_TIME_FIELD, toEpochMilli(schedule.getEndTime()));
 
+    parameters.put(LAST_RULE_ERROR_FIELD, policy.getLastRuleError());
     parameters.put(CREATE_TIME_FIELD, policy.getCreateTime().toEpochMilli());
     parameters.put(UPDATE_TIME_FIELD, policy.getUpdateTime().toEpochMilli());
     return parameters;

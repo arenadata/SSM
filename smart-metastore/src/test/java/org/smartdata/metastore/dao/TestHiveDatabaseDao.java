@@ -24,6 +24,9 @@ import org.smartdata.hive.catalog.HiveDatabaseSearchRequest;
 import org.smartdata.metastore.TestDaoBase;
 import org.smartdata.metastore.queries.sort.HiveDatabaseSortField;
 
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.Optional;
 
 import static org.junit.Assert.assertEquals;
@@ -36,6 +39,20 @@ public class TestHiveDatabaseDao extends TestDaoBase {
   @Before
   public void initDao() {
     databaseDao = daoProvider.hiveDatabaseDao();
+  }
+
+  @Test
+  public void testGetByNames() {
+    HiveDatabaseInfo db1 = database("db1").build();
+    HiveDatabaseInfo db2 = database("db2").build();
+    databaseDao.upsert(db1);
+    databaseDao.upsert(db2);
+    databaseDao.upsert(database("db3").build());
+
+    assertEquals(new HashSet<>(Arrays.asList(db1, db2)),
+        new HashSet<>(databaseDao.getByNames(Arrays.asList("db1", "db2", "unknown"))));
+    // the empty list of names isn't a filter
+    assertTrue(databaseDao.getByNames(Collections.emptyList()).isEmpty());
   }
 
   @Test
