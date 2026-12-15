@@ -165,6 +165,13 @@ public class AgentSslConfig {
       throw new IOException("Failed to load trust store " + path + ": " + e.getMessage(), e);
     }
 
+    // trust manager is created even without trusted certificates,
+    // but then every TLS handshake fails, so fail fast instead
+    if (!hasTrustedCertificates(trustManagers)) {
+      throw new IOException("Failed to load trust store " + path + " configured in option "
+          + SMART_AGENT_SSL_TRUSTSTORE_KEY + ": it doesn't contain trusted certificates");
+    }
+
     if (!conf.getBoolean(SMART_AGENT_SSL_SUBJECT_CHECK_ENABLED_KEY,
         SMART_AGENT_SSL_SUBJECT_CHECK_ENABLED_DEFAULT)) {
       LOG.info("Peer certificate subject check is disabled, any peer certificate "
@@ -190,6 +197,13 @@ public class AgentSslConfig {
       throw new IOException("Invalid regular expression in option "
           + key + ": " + e.getMessage(), e);
     }
+  }
+
+  private static boolean hasTrustedCertificates(TrustManager[] trustManagers) {
+    return Arrays.stream(trustManagers)
+        .filter(X509TrustManager.class::isInstance)
+        .anyMatch(trustManager ->
+            ((X509TrustManager) trustManager).getAcceptedIssuers().length > 0);
   }
 
   private static boolean containsKey(KeyStore keyStore) throws GeneralSecurityException {
