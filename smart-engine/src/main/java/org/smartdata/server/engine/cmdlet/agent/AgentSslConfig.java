@@ -223,7 +223,7 @@ public class AgentSslConfig {
     try {
       // detects the key store type, so both JKS and PKCS12 are supported
       return KeyStore.getInstance(new File(path), password.toCharArray());
-    } catch (IOException | GeneralSecurityException e) {
+    } catch (IOException | GeneralSecurityException | IllegalArgumentException e) {
       throw new IOException("Failed to load key store " + path
           + " configured in option " + optionKey + ": " + e.getMessage(), e);
     }
