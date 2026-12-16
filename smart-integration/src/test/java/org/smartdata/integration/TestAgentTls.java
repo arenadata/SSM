@@ -134,7 +134,10 @@ public class TestAgentTls extends IntegrationTestBase {
     assertEquals(CmdletStateDto.DONE, cmdlet.getState());
     retryUntil(
         () -> clusterApi.getClusterNodes(),
-        nodes -> agentNode(nodes).getCmdletsExecuted() >= 1,
+        nodes -> {
+          ClusterNodeDto node = agentNode(nodes);
+          return node != null && node.getCmdletsExecuted() >= 1;
+        },
         INTERVAL,
         TIMEOUT);
   }
@@ -148,9 +151,13 @@ public class TestAgentTls extends IntegrationTestBase {
     assertAgentRejected();
   }
 
+  /**
+   * The test CA has the trusted issuer's DN but a different key, so JSSE sends the chain.
+   * When replacing the fixture, check the server log for a PKIX validation failure:
+   * an empty client certificate chain would also prevent registration.
+   */
   @Test
   public void testUntrustedAgentCertificateIsRejected() throws Exception {
-    // self-signed certificate with the subject allowed for agents
     startAgent(agentConf(resource("untrusted.p12")));
 
     assertAgentRejected();

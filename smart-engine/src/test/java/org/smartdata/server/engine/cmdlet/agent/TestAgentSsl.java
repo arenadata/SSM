@@ -318,7 +318,7 @@ public class TestAgentSsl {
   @Test
   public void testUntrustedCertificateRejected() throws Exception {
     String masterPath = startServer(sslConf());
-    // self-signed certificate with the agent subject
+    // Same issuer DN so JSSE sends the chain, but a different CA key so PKIX rejects it.
     SmartConf agentConf = sslConf();
     agentConf.set(SMART_AGENT_SSL_AGENT_KEYSTORE_KEY, resource("untrusted.p12"));
     ActorSystem agent = startSystem(agentConf, AgentSslConfig.Role.AGENT);
