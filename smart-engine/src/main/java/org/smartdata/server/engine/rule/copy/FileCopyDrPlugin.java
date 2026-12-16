@@ -17,7 +17,7 @@
  */
 package org.smartdata.server.engine.rule.copy;
 
-import com.hazelcast.internal.util.CollectionUtil;
+import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.EnumUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
@@ -178,7 +178,7 @@ public class FileCopyDrPlugin implements RuleExecutorPlugin {
 
   private Set<FileDiffType> parseIncludedDiffTypes(Map<String, String> actionArgs) {
     Set<FileDiffType> includedDiffTypes = parseDiffTypes(actionArgs.get(SyncAction.INCLUDE));
-    if (CollectionUtil.isNotEmpty(includedDiffTypes)) {
+    if (CollectionUtils.isNotEmpty(includedDiffTypes)) {
       return includedDiffTypes;
     }
 
