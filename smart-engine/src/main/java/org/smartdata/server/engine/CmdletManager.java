@@ -87,6 +87,8 @@ import org.smartdata.server.engine.cmdlet.StatusMessageHandler;
 import java.io.IOException;
 import java.text.ParseException;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
@@ -94,6 +96,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Queue;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -140,6 +143,8 @@ public class CmdletManager extends AbstractService
   // Track a CmdletDescriptor from the submission to
   // the finish.
   private final RuleCmdletTracker ruleCmdletTracker;
+  // running cmdlets requested to stop, until they report the final status
+  private final Set<Long> stoppingCmdlets;
   private final DeleteTerminatedCmdletsTask cmdletPurgeTask;
   private final DetectTimeoutActionsTask detectTimeoutActionsTask;
   private final InMemoryRegistry inMemoryRegistry;
@@ -170,6 +175,7 @@ public class CmdletManager extends AbstractService
     this.schedulers = ArrayListMultimap.create();
     this.schedulerServices = createSchedulerServices(context);
     this.ruleCmdletTracker = new RuleCmdletTracker();
+    this.stoppingCmdlets = ConcurrentHashMap.newKeySet();
     this.dispatcher = new CmdletDispatcher(context, this,
         scheduledCmdlets, idToLaunchCmdlets, runningCmdlets, schedulers);
     this.pathChecker = new PathChecker(context.getConf());
@@ -658,21 +664,79 @@ public class CmdletManager extends AbstractService
     synchronized (pendingCmdlets) {
       pendingCmdlets.remove(cmdletId);
     }
+    // the scheduling thread removes disabled cmdlets, since it iterates the list unsynchronized
 
-    schedulingCmdlets.remove(cmdletId);
+    if (stopRunningCmdlet(cmdletId)) {
+      // the cmdlet is finished, when the executor reports its final status
+      return true;
+    }
 
-    scheduledCmdlets.remove(cmdletId);
+    // the cmdlet can be processed by the scheduling thread right now
+    synchronized (cmdletInfo) {
+      scheduledCmdlets.remove(cmdletId);
 
-    boolean shouldDisableManually = !runningCmdlets.contains(cmdletId)
-        || !dispatcher.stopCmdletOnExecutor(cmdletId);
-
-    if (shouldDisableManually) {
+      boolean isAlreadyFinished = CmdletState.isTerminalState(cmdletInfo.getState());
       CmdletStatus cmdletStatus = new CmdletStatus(cmdletInfo.getId(),
           System.currentTimeMillis(), CmdletState.DISABLED);
       cmdletInfoHandler.updateCmdletStatus(cmdletInfo, cmdletStatus);
       onCmdletStatusUpdate(cmdletInfo, cmdletStatus);
+
+      if (!isAlreadyFinished) {
+        cancelActions(cmdletInfo);
+      }
     }
     return true;
+  }
+
+  private boolean stopRunningCmdlet(long cmdletId) {
+    if (!runningCmdlets.contains(cmdletId)) {
+      return false;
+    }
+
+    // should be marked beforehand, since the executor can report the status right away
+    stoppingCmdlets.add(cmdletId);
+    boolean isStopping = dispatcher.stopCmdletOnExecutor(cmdletId);
+    if (!isStopping) {
+      stoppingCmdlets.remove(cmdletId);
+    }
+    return isStopping;
+  }
+
+  private void cancelActions(CmdletInfo cmdletInfo) {
+    // allow the rule to submit the same cmdlet again
+    ruleCmdletTracker.stopTracking(cmdletInfo.getId());
+
+    getUnfinishedActions(cmdletInfo)
+        .forEach(actionInfo -> cancelAction(cmdletInfo, actionInfo));
+  }
+
+  private List<ActionInfo> getUnfinishedActions(CmdletInfo cmdletInfo) {
+    return cmdletInfo.getActionIds()
+        .stream()
+        .map(actionInfoHandler::getUnfinishedAction)
+        .filter(Objects::nonNull)
+        .filter(actionInfo -> !actionInfo.isFinished())
+        .collect(Collectors.toList());
+  }
+
+  private void cancelAction(CmdletInfo cmdletInfo, ActionInfo actionInfo) {
+    for (ActionScheduler scheduler : schedulers.get(actionInfo.getActionName())) {
+      try {
+        scheduler.onActionCancelled(cmdletInfo, actionInfo);
+      } catch (Exception exception) {
+        LOG.error("Error cancelling action {}", actionInfo, exception);
+      }
+    }
+  }
+
+  private void interruptAction(CmdletInfo cmdletInfo, ActionInfo actionInfo) {
+    for (ActionScheduler scheduler : schedulers.get(actionInfo.getActionName())) {
+      try {
+        scheduler.onActionInterrupted(cmdletInfo, actionInfo);
+      } catch (Exception exception) {
+        LOG.error("Error handling interrupted action {}", actionInfo, exception);
+      }
+    }
   }
 
   /**
@@ -690,6 +754,7 @@ public class CmdletManager extends AbstractService
     dispatcher.onCmdletFinished(cmdletInfo.getId());
     runningCmdlets.remove(cmdletInfo.getId());
     idToLaunchCmdlets.remove(cmdletInfo.getId());
+    stoppingCmdlets.remove(cmdletInfo.getId());
 
     cmdletInfoHandler.store(cmdletInfo);
   }
@@ -702,8 +767,24 @@ public class CmdletManager extends AbstractService
   }
 
   private void deleteCmdletInternal(long cmdletId) throws IOException {
-    CmdletInfo cmdletInfo = inMemoryRegistry.stopCmdletTracking(cmdletId);
+    CmdletInfo cmdletInfo = cmdletInfoHandler.getUnfinishedCmdlet(cmdletId);
     boolean cmdletFound = disableCmdletInternal(cmdletInfo);
+
+    List<ActionInfo> interruptedActions = Collections.emptyList();
+    boolean isStopping;
+    // the actions of the stopped cmdlet are handled either here or on its final status
+    synchronized (stoppingCmdlets) {
+      if (cmdletInfo != null) {
+        interruptedActions = getUnfinishedActions(cmdletInfo);
+      }
+      inMemoryRegistry.stopCmdletTracking(cmdletId);
+      isStopping = stoppingCmdlets.remove(cmdletId);
+    }
+    if (isStopping) {
+      // the final status of the deleted cmdlet won't be handled
+      ruleCmdletTracker.stopTracking(cmdletId);
+      interruptedActions.forEach(actionInfo -> interruptAction(cmdletInfo, actionInfo));
+    }
     // we don't fail if it's not found in the cache, we anyway need to check the metastore
     cmdletFound |= cmdletInfoHandler.deleteCmdlet(cmdletId);
     if (!cmdletFound) {
@@ -712,9 +793,10 @@ public class CmdletManager extends AbstractService
   }
 
   private void disableCmdlets(List<Long> cmdletIds) {
-    for (long cmdletId : cmdletIds) {
-      disableCmdletInternal(cmdletId);
-    }
+    // the latest are disabled first, so they aren't launched once the earlier ones free resources
+    cmdletIds.stream()
+        .sorted(Comparator.reverseOrder())
+        .forEach(this::disableCmdletInternal);
   }
 
   public void updateCmdletExecHost(long cmdletId, String host) throws IOException {
@@ -782,13 +864,31 @@ public class CmdletManager extends AbstractService
     }
     CmdletInfo cmdletInfo =
         cmdletInfoHandler.getUnfinishedCmdlet(status.getCmdletId());
-    ActionInfo actionInfo =
-        actionInfoHandler.updateActionStatus(status.getActionId(), status);
+    if (!status.isFinished()) {
+      actionInfoHandler.updateActionStatus(status.getActionId(), status);
+      return;
+    }
 
-    if (actionInfo != null && status.isFinished()) {
-      for (ActionScheduler scheduler : schedulers.get(actionInfo.getActionName())) {
-        scheduler.onActionFinished(cmdletInfo, actionInfo);
+    ActionInfo actionInfo;
+    boolean isInterrupted;
+    // handled either here or by the cmdlet deletion, which handles only the unfinished actions
+    synchronized (stoppingCmdlets) {
+      actionInfo = actionInfoHandler.updateActionStatus(status.getActionId(), status);
+      if (actionInfo == null) {
+        // the cmdlet is deleted, its actions have already been handled
+        return;
       }
+      isInterrupted = !actionInfo.isSuccessful()
+          && stoppingCmdlets.contains(status.getCmdletId());
+    }
+    if (isInterrupted) {
+      // the action was interrupted, so its object isn't handled
+      interruptAction(cmdletInfo, actionInfo);
+      return;
+    }
+
+    for (ActionScheduler scheduler : schedulers.get(actionInfo.getActionName())) {
+      scheduler.onActionFinished(cmdletInfo, actionInfo);
     }
   }
 

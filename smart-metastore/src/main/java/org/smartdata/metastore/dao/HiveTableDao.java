@@ -21,12 +21,19 @@ import org.smartdata.hive.catalog.HiveTableInfo;
 import org.smartdata.hive.catalog.HiveTableSearchRequest;
 import org.smartdata.metastore.queries.sort.HiveTableSortField;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 public interface HiveTableDao
     extends Searchable<HiveTableSearchRequest, HiveTableInfo, HiveTableSortField> {
 
   Optional<HiveTableInfo> get(String dbName, String tableName);
+
+  /**
+   * @param names names of the tables in any of the databases, all the tables if empty
+   */
+  List<HiveTableInfo> getByNames(Collection<String> dbNames, Collection<String> names);
 
   void upsert(HiveTableInfo table);
 

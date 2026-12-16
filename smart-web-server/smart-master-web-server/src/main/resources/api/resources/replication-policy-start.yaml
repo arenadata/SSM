@@ -2,7 +2,9 @@ post:
   tags:
     - ReplicationPolicies
   summary: Start or resume replication policy
-  description: Launches the created or resumes the paused policy
+  description: |
+    Launches the created or resumes the paused policy. Source directories of the policy shouldn't
+    overlap with the ones, which are already replicated by another active policy or rule
   operationId: startReplicationPolicy
   parameters:
     - $ref: '../parameters/common/id.yaml'
@@ -10,7 +12,8 @@ post:
     '200':
       description: OK
     '400':
-      description: Unsupported status transition
+      description: |
+        Unsupported status transition or source of the policy is already being replicated
       content:
         application/json:
           schema:

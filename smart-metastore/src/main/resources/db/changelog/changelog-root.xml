@@ -24,4 +24,5 @@
     <include file="/db/changelog/changelog-14.add-hive-catalog-tables.xml"/>
     <include file="/db/changelog/changelog-15.add-cluster-table.xml"/>
     <include file="/db/changelog/changelog-16.add-replication-policy-table.xml"/>
+    <include file="/db/changelog/changelog-17.add-replication-policy-rule-table.xml"/>
 </databaseChangeLog>

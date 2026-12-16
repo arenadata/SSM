@@ -18,11 +18,14 @@
 package org.smartdata.hive.rule;
 
 import java.util.Map;
+import java.util.Optional;
 
 public interface HmsSyncProgressDao {
   String TABLE_NAME = "hive_sync_progress";
 
   void insertIfNotPresent(long ruleId, long lastHandledEventId);
+
+  Optional<Long> getLastHandledEventId(long ruleId);
 
   void upsert(Map<Long, Long> ruleProgress);
 }

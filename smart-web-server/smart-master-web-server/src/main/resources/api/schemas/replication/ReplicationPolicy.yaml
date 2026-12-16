@@ -32,6 +32,13 @@ properties:
     $ref: './MetadataReplicationSettings.yaml'
   schedule:
     $ref: './ReplicationSchedule.yaml'
+  lastRuleError:
+    type: string
+    nullable: true
+    description: |
+      Error of the last update of the policy rules, because of which some of them can have
+      a state different from the policy status. The update is retried periodically,
+      and the error is cleared once it succeeds
   createTime:
     type: integer
     format: int64

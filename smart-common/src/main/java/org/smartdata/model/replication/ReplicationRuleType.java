@@ -15,11 +15,11 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package org.smartdata.server.engine.replication.rule;
+package org.smartdata.model.replication;
 
 public enum ReplicationRuleType {
-  /** hms-sync rule replicating the metadata of a source database. */
+  /** Replicates metadata of the database. */
   METADATA,
-  /** sync rule replicating the data of a source root directory. */
+  /** Replicates data of the source root directory. */
   DATA
 }

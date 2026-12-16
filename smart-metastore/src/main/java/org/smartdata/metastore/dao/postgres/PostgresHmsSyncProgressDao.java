@@ -24,6 +24,7 @@ import javax.sql.DataSource;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 
 public class PostgresHmsSyncProgressDao extends AbstractDao implements HmsSyncProgressDao {
   private static final String RULE_ID_FIELD = "rule_id";
@@ -40,6 +41,14 @@ public class PostgresHmsSyncProgressDao extends AbstractDao implements HmsSyncPr
   public void insertIfNotPresent(long ruleId, long lastHandledEventId) {
     postgresInsertSupport.insertIfNotPresent(
         toNamedParameters(ruleId, lastHandledEventId), RULE_ID_FIELD);
+  }
+
+  @Override
+  public Optional<Long> getLastHandledEventId(long ruleId) {
+    return jdbcTemplate.queryForList("SELECT " + LAST_EVENT_ID_FIELD + " FROM " + TABLE_NAME
+            + " WHERE " + RULE_ID_FIELD + " = ?", Long.class, ruleId)
+        .stream()
+        .findFirst();
   }
 
   @Override

@@ -34,6 +34,11 @@ public interface ReplicationPolicyDao extends Searchable<
   Optional<ReplicationPolicyInfo> getById(long id);
 
   /**
+   * Fetches the policy and locks it until the end of the current transaction.
+   */
+  Optional<ReplicationPolicyInfo> getByIdForUpdate(long id);
+
+  /**
    * Inserts the policy ignoring its id.
    *
    * @return generated id of the policy
@@ -42,7 +47,7 @@ public interface ReplicationPolicyDao extends Searchable<
 
   /**
    * Updates all the fields of the policy with the same id and one of the expected statuses,
-   * except the status and the creation time.
+   * except the status, last rule error and creation time.
    *
    * @return true if the policy with one of the expected statuses was found and updated
    */
@@ -56,6 +61,11 @@ public interface ReplicationPolicyDao extends Searchable<
    */
   boolean updateStatus(long id, Set<ReplicationPolicyStatus> expectedStatuses,
       ReplicationPolicyStatus newStatus, Instant updateTime);
+
+  /**
+   * @param error error of the last update of the policy rules or null to clear it
+   */
+  void updateLastRuleError(long id, String error);
 
   /**
    * Returns distinct tags of all the policies in the alphabetical order.

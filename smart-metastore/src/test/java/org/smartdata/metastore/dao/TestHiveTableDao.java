@@ -24,6 +24,9 @@ import org.smartdata.hive.catalog.HiveTableSearchRequest;
 import org.smartdata.metastore.TestDaoBase;
 import org.smartdata.metastore.queries.sort.HiveTableSortField;
 
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.Optional;
 
 import static org.junit.Assert.assertEquals;
@@ -57,6 +60,26 @@ public class TestHiveTableDao extends TestDaoBase {
         .location("hdfs://ns1/external/tbl1/")
         .build();
     assertEquals(Optional.of(expectedTable), tableDao.get("db1", "tbl1"));
+  }
+
+  @Test
+  public void testGetByNames() {
+    HiveTableInfo db1Sales = table("db1", "sales").build();
+    HiveTableInfo db1Clients = table("db1", "clients").build();
+    HiveTableInfo db2Sales = table("db2", "sales").build();
+    for (HiveTableInfo table : Arrays.asList(db1Sales, db1Clients, db2Sales,
+        table("db3", "sales").build())) {
+      tableDao.upsert(table);
+    }
+
+    assertEquals(new HashSet<>(Arrays.asList(db1Sales, db1Clients, db2Sales)),
+        new HashSet<>(tableDao.getByNames(Arrays.asList("db1", "db2"), Collections.emptyList())));
+    // the table names are applied to all the databases
+    assertEquals(new HashSet<>(Arrays.asList(db1Sales, db2Sales)),
+        new HashSet<>(tableDao.getByNames(
+            Arrays.asList("db1", "db2"), Collections.singletonList("sales"))));
+    // the empty list of databases isn't a filter
+    assertTrue(tableDao.getByNames(Collections.emptyList(), Collections.emptyList()).isEmpty());
   }
 
   @Test

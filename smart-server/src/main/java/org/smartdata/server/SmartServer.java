@@ -39,6 +39,7 @@ import org.smartdata.server.engine.CmdletManager;
 import org.smartdata.server.engine.RuleManager;
 import org.smartdata.server.engine.ServerContext;
 import org.smartdata.server.engine.StatesManager;
+import org.smartdata.server.engine.replication.ReplicationPolicyManager;
 import org.smartdata.server.utils.GenericOptionsParser;
 
 import java.io.File;
@@ -110,6 +111,10 @@ public class SmartServer implements AutoCloseable {
 
   public CmdletManager getCmdletManager() {
     return engine.getCmdletManager();
+  }
+
+  public ReplicationPolicyManager getReplicationPolicyManager() {
+    return engine.getReplicationPolicyManager();
   }
 
   public ClusterNodesManager getClusterNodesManager() {

@@ -19,48 +19,19 @@ package org.smartdata.server.engine.audit;
 
 import org.junit.Before;
 import org.junit.Test;
-import org.smartdata.hive.catalog.HiveDatabaseInfo;
-import org.smartdata.metastore.TestDaoBase;
 import org.smartdata.model.replication.ReplicationPolicyInfo;
-import org.smartdata.security.AnonymousDefaultPrincipalProvider;
-import org.smartdata.security.SmartPrincipalManager;
-import org.smartdata.security.ThreadScopeSmartPrincipalManager;
-import org.smartdata.server.engine.ClusterManager;
-import org.smartdata.server.engine.HiveCatalogManager;
-import org.smartdata.server.engine.replication.ReplicationPolicyManager;
-
-import java.time.Clock;
+import org.smartdata.server.engine.replication.ReplicationPolicyTestBase;
 
 import static org.junit.Assert.assertThrows;
-import static org.smartdata.metastore.dao.ReplicationTestData.cluster;
 import static org.smartdata.metastore.dao.ReplicationTestData.policy;
 import static org.smartdata.model.audit.UserActivityObject.REPLICATION_POLICY;
 
-public class TestReplicationPolicyLifecycleLogger extends TestDaoBase {
+public class TestReplicationPolicyLifecycleLogger extends ReplicationPolicyTestBase {
   private AuditEventsTestSupport auditSupport;
-  private ReplicationPolicyManager policyManager;
-  private long clusterId;
 
   @Before
   public void init() {
-    AuditService auditService = new AuditService(
-        daoProvider.userActivityDao(), metaStore.transactionManager());
-    SmartPrincipalManager principalManager =
-        new ThreadScopeSmartPrincipalManager(new AnonymousDefaultPrincipalProvider());
     auditSupport = new AuditEventsTestSupport(auditService);
-
-    ClusterManager clusterManager = new ClusterManager(
-        daoProvider.clusterDao(), auditService, principalManager, Clock.systemUTC());
-    policyManager = new ReplicationPolicyManager(daoProvider.replicationPolicyDao(),
-        clusterManager,
-        new HiveCatalogManager(daoProvider.hiveDatabaseDao(), daoProvider.hiveTableDao()),
-        auditService, principalManager, Clock.systemUTC());
-
-    clusterId = daoProvider.clusterDao().insert(cluster("backup").build());
-    daoProvider.hiveDatabaseDao().upsert(HiveDatabaseInfo.builder()
-        .name("db1")
-        .location("hdfs://ns1/warehouse/db1")
-        .build());
   }
 
   @Test

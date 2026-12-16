@@ -19,6 +19,8 @@ package org.smartdata.server.engine.replication.rule;
 
 import org.apache.commons.collections4.CollectionUtils;
 import org.smartdata.model.replication.ReplicationSchedule;
+import org.smartdata.model.replication.ReplicationSource;
+import org.smartdata.model.replication.SourceTable;
 import org.smartdata.server.engine.replication.rule.dsl.AtTrigger;
 import org.smartdata.server.engine.replication.rule.dsl.EveryTrigger;
 import org.smartdata.server.engine.replication.rule.dsl.RuleTrigger;
@@ -26,6 +28,8 @@ import org.smartdata.server.engine.replication.rule.dsl.RuleTrigger;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -59,6 +63,37 @@ final class ReplicationRuleSupport {
       return Optional.empty();
     }
     return Optional.of(renderEvents(events));
+  }
+
+  /**
+   * Converts the glob pattern of the rule DSL to the regex pattern:
+   * {@code *} matches any sequence of characters, {@code ?} matches any single character.
+   */
+  static Pattern globToPattern(String glob) {
+    StringBuilder regex = new StringBuilder();
+    for (char globChar : glob.toCharArray()) {
+      if (globChar == '*') {
+        regex.append(".*");
+      } else if (globChar == '?') {
+        regex.append('.');
+      } else {
+        regex.append(Pattern.quote(String.valueOf(globChar)));
+      }
+    }
+    return Pattern.compile(regex.toString());
+  }
+
+  /**
+   * Returns the exact tables selected in the database.
+   *
+   * @return names of the selected tables or an empty set, if no tables
+   *     of the database are selected
+   */
+  static Set<String> selectedTables(ReplicationSource source, String dbName) {
+    return CollectionUtils.emptyIfNull(source.getTables()).stream()
+        .filter(table -> table.getDbName().equals(dbName))
+        .map(SourceTable::getName)
+        .collect(Collectors.toCollection(TreeSet::new));
   }
 
   static <EnumT extends Enum<EnumT>> String renderEvents(Set<EnumT> events) {
