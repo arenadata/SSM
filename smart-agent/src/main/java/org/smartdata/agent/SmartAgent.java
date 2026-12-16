@@ -90,6 +90,8 @@ public class SmartAgent implements StatusReporter {
   private final SmartConf smartConfig;
   private final String[] masters;
   private final ActorSystemSetup akkaSetup;
+  private final ScheduledExecutorService statusReportExecutor =
+      Executors.newSingleThreadScheduledExecutor();
 
   private ActorSystem system;
   private ActorRef agentActor;
@@ -185,14 +187,12 @@ public class SmartAgent implements StatusReporter {
         (AgentCmdletService) Services.getService(
             SmartConstants.AGENT_CMDLET_SERVICE_NAME);
 
-    ScheduledExecutorService executorService =
-        Executors.newSingleThreadScheduledExecutor();
     int reportPeriod =
         smartConfig.getInt(SmartConfKeys.SMART_STATUS_REPORT_PERIOD_KEY,
             SmartConfKeys.SMART_STATUS_REPORT_PERIOD_DEFAULT);
     StatusReportTask statusReportTask =
         new StatusReportTask(this, agentCmdletService.getCmdletExecutor(), smartConfig);
-    executorService.scheduleAtFixedRate(
+    statusReportExecutor.scheduleAtFixedRate(
         statusReportTask, 1000, reportPeriod, TimeUnit.MILLISECONDS);
 
     httpServer.start();
@@ -205,6 +205,7 @@ public class SmartAgent implements StatusReporter {
   }
 
   public void shutdown() {
+    statusReportExecutor.shutdownNow();
     Services.stop();
 
     try {
