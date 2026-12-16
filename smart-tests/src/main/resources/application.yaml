@@ -7,11 +7,13 @@ general:
   bundle-run: ${BUNDLE_RUN:false}
   selenoid-compose-file-name: ${SELENOID_COMPOSE_FILE_NAME:target/common-resources/selenoid/docker-compose.yaml}
   topology: ${TOPOLOGY:default}
-  base-url: ${PROTOCOL:http}://${SSM_HOST:localhost}:${SSM_PORT:8081}
+  base-url: ${general.protocol}://${SSM_HOST:localhost}:${SSM_PORT:8081}
 
 topologies:
   default: target/test-classes/env/multihost/docker-compose.yaml
+  default-ssl: target/test-classes/env/multihost/docker-compose-ssl.yaml
   hms: target/test-classes/env/hms-cluster/docker-compose.yaml
+  hms-ssl: target/test-classes/env/hms-cluster/docker-compose-ssl.yaml
 
 
 docker-compose-service:

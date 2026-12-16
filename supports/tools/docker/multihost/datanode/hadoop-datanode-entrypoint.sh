@@ -7,6 +7,7 @@ rm -rf "$SSM_RUNTIME_CONF_DIR"
 mkdir -p "$SSM_RUNTIME_CONF_DIR"
 cp -R /opt/ssm/conf/. "$SSM_RUNTIME_CONF_DIR"/
 cp /opt/ssm/smart-site.xml "$SSM_RUNTIME_CONF_DIR"/smart-site.xml
+configure "$SSM_RUNTIME_CONF_DIR"/smart-site.xml ssm SSM_CONF
 
 cp /etc/ssm/shared/id_rsa /root/.ssh/id_rsa
 cp /etc/ssm/shared/id_rsa.pub /root/.ssh/id_rsa.pub

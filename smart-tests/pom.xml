@@ -52,6 +52,8 @@
         <thrift.version>0.22.0</thrift.version> <!-- Used with hive-jdbc -->
         <brotli4j.version>1.23.0</brotli4j.version>
         <topology>default</topology>
+        <topology.suffix></topology.suffix>
+        <web.protocol>http</web.protocol>
         <hms.profile.enabled>false</hms.profile.enabled>
     </properties>
     <dependencies>
@@ -156,12 +158,24 @@
 
     <profiles>
         <profile>
+            <id>with-ssl</id>
+            <activation>
+                <property>
+                    <name>env.SSL_ENABLE</name>
+                    <value>true</value>
+                </property>
+            </activation>
+            <properties>
+                <topology.suffix>-ssl</topology.suffix>
+                <web.protocol>https</web.protocol>
+            </properties>
+        </profile>
+        <profile>
             <id>web-tests</id>
             <activation>
                 <activeByDefault>false</activeByDefault>
             </activation>
             <properties>
-                <topology>default</topology>
                 <spotless.phase>validate</spotless.phase>
             </properties>
             <build>
@@ -241,31 +255,21 @@
                 <version>${maven-resource-plugin.version}</version>
                 <executions>
                     <execution>
-                        <id>copy-resources-multihost</id>
+                        <id>copy-resources-docker</id>
                         <phase>initialize</phase>
                         <goals>
                             <goal>copy-resources</goal>
                         </goals>
                         <configuration>
-                            <outputDirectory>target/test-classes/env/multihost</outputDirectory>
+                            <outputDirectory>target/test-classes/env</outputDirectory>
                             <resources>
                                 <resource>
-                                    <directory>../supports/tools/docker/multihost/</directory>
-                                </resource>
-                            </resources>
-                        </configuration>
-                    </execution>
-                    <execution>
-                        <id>copy-resources-hms</id>
-                        <phase>initialize</phase>
-                        <goals>
-                            <goal>copy-resources</goal>
-                        </goals>
-                        <configuration>
-                            <outputDirectory>target/test-classes/env/hms-cluster</outputDirectory>
-                            <resources>
-                                <resource>
-                                    <directory>../supports/tools/docker/hms-cluster/</directory>
+                                    <directory>../supports/tools/docker/</directory>
+                                    <includes>
+                                        <include>multihost/**</include>
+                                        <include>hms-cluster/**</include>
+                                        <include>ssl/**</include>
+                                    </includes>
                                 </resource>
                             </resources>
                         </configuration>
@@ -326,7 +330,8 @@
                     <systemPropertyVariables>
                         <allure.results.directory>${allure.results.directory}</allure.results.directory>
                         <useSystemClassLoader>true</useSystemClassLoader>
-                        <TOPOLOGY>${topology}</TOPOLOGY>
+                        <TOPOLOGY>${topology}${topology.suffix}</TOPOLOGY>
+                        <PROTOCOL>${web.protocol}</PROTOCOL>
                         <HMS_PROFILE_ENABLED>${hms.profile.enabled}</HMS_PROFILE_ENABLED>
                     </systemPropertyVariables>
                     <argLine>
