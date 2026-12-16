@@ -269,6 +269,9 @@ public class SmartAgent implements StatusReporter {
     private final Deque<Object> unhandledMessages = new LinkedList<>();
     private MasterToAgent.AgentId id;
     private ActorRef master;
+    // The terminating actor system executes the pending scheduler tasks, so the
+    // timeout task is cancelled on stop, otherwise Shutdown exits the process
+    private Cancellable pendingTimeout;
 
     public AgentActor(String[] masters, SmartConf conf) {
       this.masters = masters;
@@ -319,6 +322,13 @@ public class SmartAgent implements StatusReporter {
           self(), DisassociatedEvent.class);
     }
 
+    @Override
+    public void postStop() {
+      if (pendingTimeout != null) {
+        pendingTimeout.cancel();
+      }
+    }
+
     /**
      * Find master by trying to send message to configured smart servers one
      * by one. The retry interval value and timeout value are specified above.
@@ -332,7 +342,11 @@ public class SmartAgent implements StatusReporter {
         this.context().unwatch(master);
         master = null;
       }
-      return AgentUtils.repeatActionUntil(getContext().system(),
+      if (pendingTimeout != null) {
+        // the registration attempt can be interrupted by a disassociation
+        pendingTimeout.cancel();
+      }
+      Cancellable findMaster = AgentUtils.repeatActionUntil(getContext().system(),
           Duration.Zero(), connectionRetryInterval, connectionTimeout,
           new Runnable() {
             @Override
@@ -345,6 +359,8 @@ public class SmartAgent implements StatusReporter {
               }
             }
           }, new Shutdown());
+      pendingTimeout = findMaster;
+      return findMaster;
     }
 
     /**
@@ -397,6 +413,7 @@ public class SmartAgent implements StatusReporter {
                     Duration.Zero(), connectionRetryInterval, connectionTimeout,
                     new SendMessage(master, registrationMessage),
                     new Shutdown());
+            pendingTimeout = registerAgent;
             LOG.info("Registering to master {}", master);
             getContext().become(new WaitForRegisterAgent(registerAgent));
           }
