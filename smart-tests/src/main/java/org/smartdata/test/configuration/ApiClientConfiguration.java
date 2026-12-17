@@ -54,11 +54,16 @@ public class ApiClientConfiguration {
     String user = ssmUserProvider.getUserModel(UserRole.OWNER).getLogin();
     String password = ssmUserProvider.getUserModel(UserRole.OWNER).getPassword();
     String credentials = Base64.getEncoder().encodeToString((format("%s:%s", user, password)).getBytes());
+    var config = config().objectMapperConfig(objectMapperConfig().defaultObjectMapper(jackson()));
+    if (baseUrl.startsWith("https://")) {
+      config = config.sslConfig(SSLConfig.sslConfig()
+          .trustStoreType("PKCS12")
+          .trustStore("env/ssl/truststore.p12", "password")
+          .strictHostnames());
+    }
     return new RequestSpecBuilder()
         .setBaseUri(baseUrl)
-        .setConfig(config()
-            .sslConfig(SSLConfig.sslConfig().relaxedHTTPSValidation())
-            .objectMapperConfig(objectMapperConfig().defaultObjectMapper(jackson())))
+        .setConfig(config)
         .addHeader("Authorization", format("Basic %s", credentials));
   }
 }
