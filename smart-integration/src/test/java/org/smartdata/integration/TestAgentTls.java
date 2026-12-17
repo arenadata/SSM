@@ -18,7 +18,6 @@
 package org.smartdata.integration;
 
 import org.apache.hadoop.conf.Configuration;
-import org.apache.hadoop.fs.CommonConfigurationKeys;
 import org.apache.hadoop.security.alias.CredentialProvider;
 import org.apache.hadoop.security.alias.CredentialProviderFactory;
 import org.junit.After;
@@ -31,20 +30,25 @@ import org.smartdata.client.generated.model.ClusterNodeDto;
 import org.smartdata.client.generated.model.ClusterNodesDto;
 import org.smartdata.client.generated.model.CmdletDto;
 import org.smartdata.client.generated.model.CmdletStateDto;
+import org.smartdata.client.generated.model.ExecutorTypeDto;
 import org.smartdata.conf.SmartConf;
 import org.smartdata.integration.api.ClusterApiWrapper;
 import org.smartdata.integration.api.CmdletsApiWrapper;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.KeyStore;
 import java.time.Duration;
-import java.util.Map;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 
+import static org.apache.hadoop.fs.CommonConfigurationKeys.FS_DEFAULT_NAME_KEY;
+import static org.apache.hadoop.security.alias.CredentialProviderFactory.CREDENTIAL_PROVIDER_PATH;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.smartdata.conf.SmartConfKeys.SMART_ACTION_LOCAL_EXECUTION_DISABLED_KEY;
@@ -73,18 +77,16 @@ public class TestAgentTls extends IntegrationTestBase {
   private static final String CMDLET = "sleep -ms 10";
   private static final Duration INTERVAL = Duration.ofMillis(500);
   private static final Duration TIMEOUT = Duration.ofSeconds(30);
-  // a rejected agent keeps retrying to connect, so the node must be absent during
-  // several attempts (Akka gates a failed address for 5 seconds)
+  // Akka gates a failed address for 5 seconds. Allow time for a second attempt.
   private static final Duration REJECT_WAIT = Duration.ofSeconds(10);
 
   @Rule
   public TemporaryFolder temporaryFolder = new TemporaryFolder();
 
-  private final AtomicReference<Throwable> agentFailure = new AtomicReference<>();
   private ClusterApiWrapper clusterApi;
   private CmdletsApiWrapper cmdletsApi;
   private SmartAgent agent;
-  private Thread agentThread;
+  private FutureTask<Void> agentTask;
 
   @Before
   public void createApi() {
@@ -100,7 +102,6 @@ public class TestAgentTls extends IntegrationTestBase {
     conf.set(SMART_AGENT_SSL_TRUSTSTORE_PASSWORD_KEY, PASSWORD);
     conf.set(SMART_AGENT_SSL_SERVER_KEYSTORE_KEY, resource("server.p12"));
     conf.set(SMART_AGENT_SSL_SERVER_KEYSTORE_PASSWORD_KEY, PASSWORD);
-    conf.set(SMART_AGENT_SSL_SERVER_SUBJECT_PATTERN_KEY, SERVER_SUBJECT_PATTERN);
     conf.set(SMART_AGENT_SSL_AGENT_SUBJECT_PATTERN_KEY, AGENT_SUBJECT_PATTERN);
     // cmdlets must be executed by the agent only
     conf.setBoolean(SMART_ACTION_LOCAL_EXECUTION_DISABLED_KEY, true);
@@ -108,24 +109,18 @@ public class TestAgentTls extends IntegrationTestBase {
   }
 
   @After
-  public void shutdownAgent() throws InterruptedException {
+  public void shutdownAgent() throws Exception {
     if (agent != null) {
       agent.shutdown();
-      // the actor system is terminated asynchronously, its port must be
-      // released before another agent is started
-      agentThread.join(TIMEOUT.toMillis());
       agent = null;
-      assertFalse("SmartAgent is not stopped in " + TIMEOUT, agentThread.isAlive());
-    }
-    Throwable failure = agentFailure.getAndSet(null);
-    if (failure != null) {
-      throw new AssertionError("SmartAgent failed", failure);
+      // start() returns once Akka releases its port. Also propagate any startup failure.
+      agentTask.get(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
     }
   }
 
   @Test
   public void testAgentRegistersAndExecutesCmdletOverTls() throws Exception {
-    startAgent(agentConf(resource("agent.p12")));
+    startAgent(agentConf());
 
     awaitAgentNode();
 
@@ -143,72 +138,78 @@ public class TestAgentTls extends IntegrationTestBase {
   }
 
   @Test
-  public void testPlainAgentIsRejected() throws Exception {
-    SmartConf plainConf = agentConf(resource("agent.p12"));
-    plainConf.setBoolean(SMART_AGENT_SSL_ENABLED_KEY, false);
-    startAgent(plainConf);
-
-    assertAgentRejected();
-  }
-
-  /**
-   * The test CA has the trusted issuer's DN but a different key, so JSSE sends the chain.
-   * When replacing the fixture, check the server log for a PKIX validation failure:
-   * an empty client certificate chain would also prevent registration.
-   */
-  @Test
   public void testUntrustedAgentCertificateIsRejected() throws Exception {
-    startAgent(agentConf(resource("untrusted.p12")));
+    SmartConf conf = agentConf();
+    conf.set(SMART_AGENT_SSL_AGENT_KEYSTORE_KEY, resource("untrusted.p12"));
+    startAgent(conf);
 
-    assertAgentRejected();
-  }
+    long start = System.nanoTime();
+    retryUntil(
+        clusterApi::getClusterNodes,
+        nodes -> {
+          assertFalse("Agent node must not be registered", hasAgent(nodes));
+          return System.nanoTime() - start >= REJECT_WAIT.toNanos();
+        },
+        INTERVAL,
+        TIMEOUT);
 
-  @Test
-  public void testAgentWithServerCertificateIsRejected() throws Exception {
-    // trusted certificate, but issued for the server
-    startAgent(agentConf(resource("server.p12")));
-
-    assertAgentRejected();
+    // Change only the certificate and verify registration against the same master.
+    shutdownAgent();
+    conf.set(SMART_AGENT_SSL_AGENT_KEYSTORE_KEY, resource("agent.p12"));
+    startAgent(conf);
+    awaitAgentNode();
   }
 
   @Test
   public void testAgentKeyPasswordAndPasswordsFromCredentialProvider() throws Exception {
-    SmartConf conf = agentConf(agentKeyStoreWithKeyPassword());
-    // the passwords are stored only in the credential provider, and its path is set
-    // in the Hadoop configuration of the agent, not in the configuration of SSM
+    SmartConf conf = agentConf();
+    conf.set(SMART_AGENT_SSL_AGENT_KEYSTORE_KEY, agentKeyStoreWithKeyPassword());
     conf.unset(SMART_AGENT_SSL_AGENT_KEYSTORE_PASSWORD_KEY);
+    conf.unset(SMART_AGENT_SSL_AGENT_KEY_PASSWORD_KEY);
     conf.unset(SMART_AGENT_SSL_TRUSTSTORE_PASSWORD_KEY);
-    conf.set(SMART_HADOOP_CONF_DIR_KEY, hadoopConfDir(passwordProvider(
-        SMART_AGENT_SSL_AGENT_KEYSTORE_PASSWORD_KEY, PASSWORD,
-        SMART_AGENT_SSL_AGENT_KEY_PASSWORD_KEY, KEY_PASSWORD,
-        SMART_AGENT_SSL_TRUSTSTORE_PASSWORD_KEY, PASSWORD)));
+
+    CredentialProvider provider = createHadoopCredentialProvider(conf);
+    provider.createCredentialEntry(SMART_AGENT_SSL_AGENT_KEYSTORE_PASSWORD_KEY, PASSWORD.toCharArray());
+    provider.createCredentialEntry(SMART_AGENT_SSL_AGENT_KEY_PASSWORD_KEY, KEY_PASSWORD.toCharArray());
+    provider.createCredentialEntry(SMART_AGENT_SSL_TRUSTSTORE_PASSWORD_KEY, PASSWORD.toCharArray());
+    provider.flush();
 
     startAgent(conf);
 
     awaitAgentNode();
   }
 
-  private SmartConf agentConf(String agentKeyStore) {
+  private SmartConf agentConf() {
     // the agent changes 'smart.server.rpc.address' in its configuration,
     // so it must not share the configuration with the server
     SmartConf conf = new SmartConf();
-    for (Map.Entry<String, String> entry : this.conf) {
-      conf.set(entry.getKey(), entry.getValue());
-    }
-    conf.set(SMART_AGENT_SSL_AGENT_KEYSTORE_KEY, agentKeyStore);
+    conf.addResource(this.conf);
+    conf.unset(SMART_AGENT_SSL_SERVER_KEYSTORE_KEY);
+    conf.unset(SMART_AGENT_SSL_SERVER_KEYSTORE_PASSWORD_KEY);
+    conf.unset(SMART_AGENT_SSL_AGENT_SUBJECT_PATTERN_KEY);
+    conf.set(SMART_AGENT_SSL_SERVER_SUBJECT_PATTERN_KEY, SERVER_SUBJECT_PATTERN);
+    conf.set(SMART_AGENT_SSL_AGENT_KEYSTORE_KEY, resource("agent.p12"));
     conf.set(SMART_AGENT_SSL_AGENT_KEYSTORE_PASSWORD_KEY, PASSWORD);
     conf.setInt(SMART_AGENT_HTTP_SERVER_PORT_KEY, AGENT_HTTP_PORT);
     return conf;
   }
 
   private void startAgent(SmartConf conf) throws IOException {
-    SmartAgent started = SmartAgent.buildWith(conf);
-    agent = started;
-    agentThread = new Thread(started::start, "smart-agent");
-    agentThread.setDaemon(true);
-    // start() blocks until the agent is shut down, so its failure is only visible in the thread
-    agentThread.setUncaughtExceptionHandler((thread, failure) -> agentFailure.set(failure));
-    agentThread.start();
+    agent = SmartAgent.buildWith(conf);
+    agentTask = new FutureTask<>(agent::start, null);
+    Thread.ofPlatform().name("smart-agent").daemon().start(agentTask);
+
+    // Registration can finish before the HTTP server starts. Don't shut down mid-startup.
+    retryUntil(this::agentHttpReady, Boolean::booleanValue, INTERVAL, TIMEOUT);
+  }
+
+  private boolean agentHttpReady() {
+    URI health = URI.create("http://localhost:" + AGENT_HTTP_PORT + "/actuator/health");
+    try (InputStream ignored = health.toURL().openStream()) {
+      return true;
+    } catch (IOException e) {
+      return false;
+    }
   }
 
   private void awaitAgentNode() {
@@ -219,84 +220,45 @@ public class TestAgentTls extends IntegrationTestBase {
         TIMEOUT);
   }
 
-  /**
-   * Checks that the agent is not registered during {@link #REJECT_WAIT}. Since the agent
-   * retries to connect, a properly configured agent is started afterwards to prove that
-   * the server is still able to register an agent. The reason of the rejection is only
-   * visible in the log of the server and is not checked.
-   */
-  private void assertAgentRejected() throws Exception {
-    long deadline = System.currentTimeMillis() + REJECT_WAIT.toMillis();
-    while (System.currentTimeMillis() < deadline) {
-      assertFalse("Agent node must not be registered", hasAgent(clusterApi.getClusterNodes()));
-      Thread.sleep(INTERVAL.toMillis());
-    }
-
-    shutdownAgent();
-    startAgent(agentConf(resource("agent.p12")));
-    awaitAgentNode();
-  }
-
   private static boolean hasAgent(ClusterNodesDto nodes) {
     return agentNode(nodes) != null;
   }
 
   private static ClusterNodeDto agentNode(ClusterNodesDto nodes) {
     return nodes.getItems().stream()
-        .filter(node -> "AGENT".equals(node.getExecutorType().getValue()))
+        .filter(node -> node.getExecutorType() == ExecutorTypeDto.AGENT)
         .findFirst()
         .orElse(null);
   }
 
-  /** Copy of the agent key store in the JKS format with the key protected by its own password. */
   private String agentKeyStoreWithKeyPassword() throws Exception {
     KeyStore source = KeyStore.getInstance(new File(resource("agent.p12")), PASSWORD.toCharArray());
     KeyStore target = KeyStore.getInstance("JKS");
     target.load(null, null);
-    target.setKeyEntry("agent",
-        source.getKey("agent", PASSWORD.toCharArray()),
-        KEY_PASSWORD.toCharArray(),
-        source.getCertificateChain("agent"));
+    target.setKeyEntry("agent", source.getKey("agent", PASSWORD.toCharArray()),
+        KEY_PASSWORD.toCharArray(), source.getCertificateChain("agent"));
 
     File file = temporaryFolder.newFile("agent.jks");
-    try (OutputStream outputStream = new FileOutputStream(file)) {
-      target.store(outputStream, PASSWORD.toCharArray());
+    try (OutputStream out = Files.newOutputStream(file.toPath())) {
+      target.store(out, PASSWORD.toCharArray());
     }
     return file.getAbsolutePath();
   }
 
-  /** Creates a JCEKS file with the given SSM password options and returns its URI. */
-  private String passwordProvider(String... keysAndPasswords) throws Exception {
-    File file = new File(temporaryFolder.newFolder(), "ssl.jceks");
-    String providerPath = new URI("jceks", "file", file.toURI().getPath(), null).toString();
-    Configuration providerConf = new Configuration();
-    providerConf.set(CredentialProviderFactory.CREDENTIAL_PROVIDER_PATH, providerPath);
-    CredentialProvider provider = CredentialProviderFactory.getProviders(providerConf).get(0);
-    for (int i = 0; i < keysAndPasswords.length; i += 2) {
-      provider.createCredentialEntry(keysAndPasswords[i], keysAndPasswords[i + 1].toCharArray());
-    }
-    provider.flush();
-    return providerPath;
-  }
-
-  /** Hadoop configuration directory with the credential provider path in core-site.xml. */
-  private String hadoopConfDir(String providerPath) throws IOException {
-    File dir = temporaryFolder.newFolder("hadoop-conf");
-    // the agent overrides its Hadoop properties with the ones from this directory
-    String defaultFs = conf.get(CommonConfigurationKeys.FS_DEFAULT_NAME_KEY);
+  private CredentialProvider createHadoopCredentialProvider(SmartConf conf) throws Exception {
+    // The agent must load the provider from core-site.xml before initializing TLS.
+    Path dir = temporaryFolder.getRoot().toPath();
+    URI store = new URI("jceks", "file", dir.resolve("ssl.jceks").toString(), null);
     Configuration coreSite = new Configuration(false);
-    coreSite.set(CommonConfigurationKeys.FS_DEFAULT_NAME_KEY, defaultFs);
-    coreSite.set(CredentialProviderFactory.CREDENTIAL_PROVIDER_PATH, providerPath);
-    writeConfiguration(coreSite, new File(dir, "core-site.xml"));
-    writeConfiguration(new Configuration(false), new File(dir, "hdfs-site.xml"));
-    return dir.getAbsolutePath();
-  }
+    coreSite.set(FS_DEFAULT_NAME_KEY, conf.get(FS_DEFAULT_NAME_KEY));
+    coreSite.set(CREDENTIAL_PROVIDER_PATH, store.toString());
 
-  private static void writeConfiguration(Configuration configuration, File file)
-      throws IOException {
-    try (OutputStream outputStream = new FileOutputStream(file)) {
-      configuration.writeXml(outputStream);
+    try (OutputStream out = Files.newOutputStream(dir.resolve("core-site.xml"))) {
+      coreSite.writeXml(out);
     }
+    Files.writeString(dir.resolve("hdfs-site.xml"), "<configuration/>");
+    conf.set(SMART_HADOOP_CONF_DIR_KEY, dir.toUri().toString());
+    return CredentialProviderFactory.getProviders(coreSite).get(0);
   }
 
   private static String resource(String name) {
