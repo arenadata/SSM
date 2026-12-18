@@ -90,8 +90,7 @@ public class SmartAgent implements StatusReporter {
   private final SmartConf smartConfig;
   private final String[] masters;
   private final ActorSystemSetup akkaSetup;
-  private final ScheduledExecutorService statusReportExecutor =
-      Executors.newSingleThreadScheduledExecutor();
+  private final ScheduledExecutorService statusReportExecutor;
 
   private ActorSystem system;
   private ActorRef agentActor;
@@ -114,6 +113,7 @@ public class SmartAgent implements StatusReporter {
     this.smartConfig = smartConfig;
     this.httpServer = new SmartAgentHttpServer(smartConfig,
         MetricsFactory.from(smartConfig, SMART_AGENT_BASE_TAGS));
+    this.statusReportExecutor = Executors.newSingleThreadScheduledExecutor();
   }
 
   public SmartAgent(SmartConf smartConf, Config akkaConfig, String[] masters) {
@@ -122,6 +122,7 @@ public class SmartAgent implements StatusReporter {
     this.smartConfig = smartConf;
     this.httpServer = new SmartAgentHttpServer(smartConf,
         MetricsFactory.from(smartConf, SMART_AGENT_BASE_TAGS));
+    this.statusReportExecutor = Executors.newSingleThreadScheduledExecutor();
   }
 
   public static void main(String[] args) throws IOException {
