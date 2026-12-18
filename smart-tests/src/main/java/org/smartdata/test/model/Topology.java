@@ -19,5 +19,7 @@ package org.smartdata.test.model;
 
 public enum Topology {
   DEFAULT,
-  HMS
+  DEFAULT_SSL,
+  HMS,
+  HMS_SSL
 }

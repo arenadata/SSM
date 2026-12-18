@@ -90,6 +90,7 @@ public class SmartAgent implements StatusReporter {
   private final SmartConf smartConfig;
   private final String[] masters;
   private final ActorSystemSetup akkaSetup;
+  private final ScheduledExecutorService statusReportExecutor;
 
   private ActorSystem system;
   private ActorRef agentActor;
@@ -112,6 +113,7 @@ public class SmartAgent implements StatusReporter {
     this.smartConfig = smartConfig;
     this.httpServer = new SmartAgentHttpServer(smartConfig,
         MetricsFactory.from(smartConfig, SMART_AGENT_BASE_TAGS));
+    this.statusReportExecutor = Executors.newSingleThreadScheduledExecutor();
   }
 
   public SmartAgent(SmartConf smartConf, Config akkaConfig, String[] masters) {
@@ -120,6 +122,7 @@ public class SmartAgent implements StatusReporter {
     this.smartConfig = smartConf;
     this.httpServer = new SmartAgentHttpServer(smartConf,
         MetricsFactory.from(smartConf, SMART_AGENT_BASE_TAGS));
+    this.statusReportExecutor = Executors.newSingleThreadScheduledExecutor();
   }
 
   public static void main(String[] args) throws IOException {
@@ -185,14 +188,12 @@ public class SmartAgent implements StatusReporter {
         (AgentCmdletService) Services.getService(
             SmartConstants.AGENT_CMDLET_SERVICE_NAME);
 
-    ScheduledExecutorService executorService =
-        Executors.newSingleThreadScheduledExecutor();
     int reportPeriod =
         smartConfig.getInt(SmartConfKeys.SMART_STATUS_REPORT_PERIOD_KEY,
             SmartConfKeys.SMART_STATUS_REPORT_PERIOD_DEFAULT);
     StatusReportTask statusReportTask =
         new StatusReportTask(this, agentCmdletService.getCmdletExecutor(), smartConfig);
-    executorService.scheduleAtFixedRate(
+    statusReportExecutor.scheduleAtFixedRate(
         statusReportTask, 1000, reportPeriod, TimeUnit.MILLISECONDS);
 
     httpServer.start();
@@ -205,6 +206,7 @@ public class SmartAgent implements StatusReporter {
   }
 
   public void shutdown() {
+    statusReportExecutor.shutdownNow();
     Services.stop();
 
     try {
@@ -269,6 +271,9 @@ public class SmartAgent implements StatusReporter {
     private final Deque<Object> unhandledMessages = new LinkedList<>();
     private MasterToAgent.AgentId id;
     private ActorRef master;
+    // The terminating actor system executes the pending scheduler tasks, so the
+    // timeout task is cancelled on stop, otherwise Shutdown exits the process
+    private Cancellable pendingTimeout;
 
     public AgentActor(String[] masters, SmartConf conf) {
       this.masters = masters;
@@ -319,6 +324,13 @@ public class SmartAgent implements StatusReporter {
           self(), DisassociatedEvent.class);
     }
 
+    @Override
+    public void postStop() {
+      if (pendingTimeout != null) {
+        pendingTimeout.cancel();
+      }
+    }
+
     /**
      * Find master by trying to send message to configured smart servers one
      * by one. The retry interval value and timeout value are specified above.
@@ -332,7 +344,11 @@ public class SmartAgent implements StatusReporter {
         this.context().unwatch(master);
         master = null;
       }
-      return AgentUtils.repeatActionUntil(getContext().system(),
+      if (pendingTimeout != null) {
+        // the registration attempt can be interrupted by a disassociation
+        pendingTimeout.cancel();
+      }
+      Cancellable findMaster = AgentUtils.repeatActionUntil(getContext().system(),
           Duration.Zero(), connectionRetryInterval, connectionTimeout,
           new Runnable() {
             @Override
@@ -345,6 +361,8 @@ public class SmartAgent implements StatusReporter {
               }
             }
           }, new Shutdown());
+      pendingTimeout = findMaster;
+      return findMaster;
     }
 
     /**
@@ -397,6 +415,7 @@ public class SmartAgent implements StatusReporter {
                     Duration.Zero(), connectionRetryInterval, connectionTimeout,
                     new SendMessage(master, registrationMessage),
                     new Shutdown());
+            pendingTimeout = registerAgent;
             LOG.info("Registering to master {}", master);
             getContext().become(new WaitForRegisterAgent(registerAgent));
           }

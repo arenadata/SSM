@@ -99,6 +99,37 @@ Run HMS tests suite:
 mvn verify -Phms-tests -f smart-tests/pom.xml
 ```
 
+## Run multihost and HMS tests with SSL
+
+The `with-ssl` Maven profile enables HTTPS on the SSM server and agent and mutual
+TLS between them. Each peer verifies the certificate chain and the expected subject.
+
+| Maven profiles | Docker Compose file |
+|---|---|
+| `web-tests,with-ssl` | `multihost/docker-compose-ssl.yaml` |
+| `hms-tests,with-ssl` | `hms-cluster/docker-compose-ssl.yaml` |
+
+Run either suite from the repository root:
+
+```shell
+ENV_TYPE=docker mvn verify -Pweb-tests,with-ssl -f smart-tests/pom.xml
+ENV_TYPE=docker mvn verify -Phms-tests,with-ssl -f smart-tests/pom.xml
+```
+
+`SSL_ENABLE=true` can be used to activate `with-ssl` profile.
+```
+SSL_ENABLE=true mvn verify -Pweb-tests -f smart-tests/pom.xml
+```
+
+Both topologies use the test certificates and truststore in `supports/tools/docker/ssl` (password: `password`).
+To check the server from the repository root while the cluster is running:
+
+```shell
+curl --cacert supports/tools/docker/ssl/ca.pem https://localhost:8081/actuator/health
+```
+
+## Test environment and browser settings
+
 Web tests can be launched in 2 modes - `docker` or `remote`, it can be specified in the `general.env-type` test property.
 - `docker` mode means that SSM starts locally in docker containers and shut down after tests are finished. **Used by default.**
 - `remote` mode requires already started SSM cluster to run tests.

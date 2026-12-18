@@ -25,19 +25,24 @@ import akka.actor.Props;
 import akka.actor.UntypedActor;
 import akka.actor.setup.ActorSystemSetup;
 import com.typesafe.config.Config;
+import org.apache.hadoop.security.alias.CredentialProvider;
+import org.apache.hadoop.security.alias.CredentialProviderFactory;
 import org.junit.After;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 import org.smartdata.conf.SmartConf;
 
+import javax.net.ssl.KeyManager;
 import javax.net.ssl.TrustManager;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.URI;
 import java.net.URISyntaxException;
+import java.nio.file.Files;
 import java.security.KeyStore;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -140,37 +145,101 @@ public class TestAgentSsl {
   }
 
   @Test
-  public void testInvalidSslConfig() {
+  public void testMissingAgentKeyStore() {
     SmartConf conf = sslConf();
     conf.unset(SMART_AGENT_SSL_AGENT_KEYSTORE_KEY);
     assertConfigError(conf, AgentSslConfig.Role.AGENT,
         "Required option not provided: " + SMART_AGENT_SSL_AGENT_KEYSTORE_KEY);
+  }
 
-    conf = sslConf();
+  @Test
+  public void testWrongServerKeyStorePassword() {
+    SmartConf conf = sslConf();
     conf.set(SMART_AGENT_SSL_SERVER_KEYSTORE_PASSWORD_KEY, "wrong");
     assertConfigError(conf, AgentSslConfig.Role.SERVER,
         "Failed to load key store " + resource("server.p12"));
+  }
 
-    conf = sslConf();
+  @Test
+  public void testKeyStoreWithoutPrivateKey() {
+    SmartConf conf = sslConf();
     conf.set(SMART_AGENT_SSL_AGENT_KEYSTORE_KEY, resource("truststore.p12"));
     assertConfigError(conf, AgentSslConfig.Role.AGENT,
         "Key store " + resource("truststore.p12") + " configured in option "
             + SMART_AGENT_SSL_AGENT_KEYSTORE_KEY + " doesn't contain a private key");
+  }
 
-    conf = sslConf();
+  @Test
+  public void testMissingAgentSubjectPattern() {
+    SmartConf conf = sslConf();
     conf.unset(SMART_AGENT_SSL_AGENT_SUBJECT_PATTERN_KEY);
     assertConfigError(conf, AgentSslConfig.Role.SERVER,
         "Required option not provided: " + SMART_AGENT_SSL_AGENT_SUBJECT_PATTERN_KEY);
+  }
 
-    conf = sslConf();
+  @Test
+  public void testMissingServerSubjectPattern() {
+    SmartConf conf = sslConf();
     conf.unset(SMART_AGENT_SSL_SERVER_SUBJECT_PATTERN_KEY);
     assertConfigError(conf, AgentSslConfig.Role.AGENT,
         "Required option not provided: " + SMART_AGENT_SSL_SERVER_SUBJECT_PATTERN_KEY);
+  }
 
-    conf = sslConf();
+  @Test
+  public void testInvalidSubjectPattern() {
+    SmartConf conf = sslConf();
     conf.set(SMART_AGENT_SSL_SERVER_SUBJECT_PATTERN_KEY, "CN=(");
     assertConfigError(conf, AgentSslConfig.Role.AGENT,
         "Invalid regular expression in option " + SMART_AGENT_SSL_SERVER_SUBJECT_PATTERN_KEY);
+  }
+
+  @Test
+  public void testNonexistentKeyStore() {
+    SmartConf conf = sslConf();
+    String path = new File(temporaryFolder.getRoot(), "nonexistent.p12").getAbsolutePath();
+    conf.set(SMART_AGENT_SSL_AGENT_KEYSTORE_KEY, path);
+    assertConfigError(conf, AgentSslConfig.Role.AGENT,
+        "Failed to load key store " + path + " configured in option " + SMART_AGENT_SSL_AGENT_KEYSTORE_KEY);
+  }
+
+  @Test
+  public void testMissingTrustStore() {
+    SmartConf conf = sslConf();
+    conf.unset(SMART_AGENT_SSL_TRUSTSTORE_KEY);
+    assertConfigError(conf, AgentSslConfig.Role.SERVER,
+        "Required option not provided: " + SMART_AGENT_SSL_TRUSTSTORE_KEY);
+  }
+
+  @Test
+  public void testWrongTrustStorePassword() {
+    SmartConf conf = sslConf();
+    conf.set(SMART_AGENT_SSL_TRUSTSTORE_PASSWORD_KEY, "wrong");
+    assertConfigError(conf, AgentSslConfig.Role.AGENT,
+        "Failed to load key store " + resource("truststore.p12") + " configured in option "
+            + SMART_AGENT_SSL_TRUSTSTORE_KEY);
+  }
+
+  @Test
+  public void testInvalidTrustStoreContent() throws Exception {
+    File file = temporaryFolder.newFile("invalid.p12");
+    Files.writeString(file.toPath(), "not a key store");
+    SmartConf conf = sslConf();
+    conf.set(SMART_AGENT_SSL_TRUSTSTORE_KEY, file.getAbsolutePath());
+    assertConfigError(conf, AgentSslConfig.Role.SERVER,
+        "Failed to load key store " + file + " configured in option " + SMART_AGENT_SSL_TRUSTSTORE_KEY);
+  }
+
+  @Test
+  public void testEmptyTrustStoreRejected() throws Exception {
+    KeyStore empty = KeyStore.getInstance("PKCS12");
+    empty.load(null, null);
+    String path = store(empty, "empty.p12");
+    SmartConf conf = sslConf();
+    conf.set(SMART_AGENT_SSL_TRUSTSTORE_KEY, path);
+
+    assertConfigError(conf, AgentSslConfig.Role.SERVER,
+        "Failed to load trust store " + path + " configured in option "
+            + SMART_AGENT_SSL_TRUSTSTORE_KEY + ": it doesn't contain trusted certificates");
   }
 
   @Test
@@ -190,6 +259,36 @@ public class TestAgentSsl {
     ActorSystem agent = startSystem(sslConf(), AgentSslConfig.Role.AGENT);
 
     assertNotNull(resolve(agent, masterPath, RESOLVE_TIMEOUT));
+  }
+
+  @Test
+  public void testPasswordsFromCredentialProvider() throws Exception {
+    File credentialFile = new File(temporaryFolder.newFolder(), "ssl.jceks");
+    String providerPath = new URI("jceks", "file", credentialFile.toURI().getPath(), null)
+        .toString();
+    SmartConf providerConf = new SmartConf();
+    providerConf.set(CredentialProviderFactory.CREDENTIAL_PROVIDER_PATH, providerPath);
+    CredentialProvider provider = CredentialProviderFactory.getProviders(providerConf).get(0);
+    String[] passwordKeys = {SMART_AGENT_SSL_SERVER_KEYSTORE_PASSWORD_KEY,
+        SMART_AGENT_SSL_AGENT_KEYSTORE_PASSWORD_KEY, SMART_AGENT_SSL_TRUSTSTORE_PASSWORD_KEY};
+    for (String key : passwordKeys) {
+      provider.createCredentialEntry(key, PASSWORD.toCharArray());
+    }
+    provider.flush();
+
+    // the passwords are stored only in the provider
+    SmartConf conf = sslConf();
+    for (String key : passwordKeys) {
+      conf.unset(key);
+    }
+    assertConfigError(conf, AgentSslConfig.Role.SERVER,
+        "Required option not provided: " + SMART_AGENT_SSL_SERVER_KEYSTORE_PASSWORD_KEY);
+
+    conf.set(CredentialProviderFactory.CREDENTIAL_PROVIDER_PATH, providerPath);
+    for (AgentSslConfig.Role role : AgentSslConfig.Role.values()) {
+      assertTrue(AgentUtils.buildActorSystemSetup(conf, LOCAL_ADDRESS, role)
+          .get(AgentSslSetup.class).isPresent());
+    }
   }
 
   @Test
@@ -219,6 +318,21 @@ public class TestAgentSsl {
   }
 
   @Test
+  public void testSubjectPatterns() throws Exception {
+    SmartConf serverConf = sslConf();
+    serverConf.set(SMART_AGENT_SSL_AGENT_SUBJECT_PATTERN_KEY, "CN=[^,]+,OU=SSM,O=Test");
+    String masterPath = startServer(serverConf);
+    SmartConf agentConf = sslConf();
+
+    agentConf.set(SMART_AGENT_SSL_SERVER_SUBJECT_PATTERN_KEY, "CN=ssm-server");
+    assertRejected(startSystem(agentConf, AgentSslConfig.Role.AGENT), masterPath);
+
+    agentConf.set(SMART_AGENT_SSL_SERVER_SUBJECT_PATTERN_KEY, "CN=ssm-.*");
+    ActorSystem agent = startSystem(agentConf, AgentSslConfig.Role.AGENT);
+    assertNotNull(resolve(agent, masterPath, RESOLVE_TIMEOUT));
+  }
+
+  @Test
   public void testUntrustedCertificateRejectedWithoutSubjectCheck() throws Exception {
     SmartConf conf = sslConf();
     conf.setBoolean(SMART_AGENT_SSL_SUBJECT_CHECK_ENABLED_KEY, false);
@@ -236,17 +350,57 @@ public class TestAgentSsl {
     String masterPath = startServer(sslConf());
     ActorSystem agent = startSystem(new SmartConf(), AgentSslConfig.Role.AGENT);
 
-    String plaintextPath = masterPath.replaceFirst(
-        "^" + AgentConstants.AKKA_SSL_PROTOCOL, AgentConstants.AKKA_TCP_PROTOCOL);
+    String plaintextPath = masterPath.replace(AgentConstants.AKKA_SSL_PROTOCOL, AgentConstants.AKKA_TCP_PROTOCOL);
     assertRejected(agent, plaintextPath);
+  }
+
+  @Test
+  public void testTlsAgentDoesNotFallBackToPlaintext() throws Exception {
+    String masterPath = startServer(new SmartConf());
+    ActorSystem agent = startSystem(sslConf(), AgentSslConfig.Role.AGENT);
+    String tlsPath = masterPath.replace(AgentConstants.AKKA_TCP_PROTOCOL, AgentConstants.AKKA_SSL_PROTOCOL);
+    assertRejected(agent, tlsPath);
+
+    ActorSystem plainAgent = startSystem(new SmartConf(), AgentSslConfig.Role.AGENT);
+    assertNotNull(resolve(plainAgent, masterPath, RESOLVE_TIMEOUT));
+  }
+
+  @Test
+  public void testTlsClientWithoutCertificateRejected() throws Exception {
+    String masterPath = startServer(sslConf());
+    ActorSystemSetup setup = AgentUtils.buildActorSystemSetup(
+        sslConf(), LOCAL_ADDRESS, AgentSslConfig.Role.AGENT);
+    // Keep TLS and server validation, but present no client certificate.
+    AgentSslSetup client = new AgentSslSetup(new KeyManager[0],
+        setup.get(AgentSslSetup.class).get().getTrustManagers());
+    ActorSystem agent = ActorSystem.apply("AnonymousClient", setup.withSetup(client));
+    systems.add(agent);
+
+    assertRejected(agent, masterPath);
   }
 
   @Test
   public void testUntrustedCertificateRejected() throws Exception {
     String masterPath = startServer(sslConf());
-    // self-signed certificate with the agent subject
+    // Same issuer DN so JSSE sends the chain, but a different CA key so PKIX rejects it.
     SmartConf agentConf = sslConf();
     agentConf.set(SMART_AGENT_SSL_AGENT_KEYSTORE_KEY, resource("untrusted.p12"));
+    ActorSystem agent = startSystem(agentConf, AgentSslConfig.Role.AGENT);
+
+    assertRejected(agent, masterPath);
+  }
+
+  @Test
+  public void testAgentRejectsUntrustedServer() throws Exception {
+    // Trust only the other CA: same issuer DN, different key.
+    KeyStore source = KeyStore.getInstance(new File(resource("untrusted.p12")), PASSWORD.toCharArray());
+    KeyStore trustStore = KeyStore.getInstance("PKCS12");
+    trustStore.load(null, null);
+    trustStore.setCertificateEntry("other-ca", source.getCertificateChain("agent")[1]);
+
+    String masterPath = startServer(sslConf());
+    SmartConf agentConf = sslConf();
+    agentConf.set(SMART_AGENT_SSL_TRUSTSTORE_KEY, store(trustStore, "other-ca.p12"));
     ActorSystem agent = startSystem(agentConf, AgentSslConfig.Role.AGENT);
 
     assertRejected(agent, masterPath);
@@ -325,9 +479,13 @@ public class TestAgentSsl {
         keyPassword.toCharArray(),
         source.getCertificateChain("server"));
 
-    File file = temporaryFolder.newFile("server.jks");
+    return store(target, "server.jks");
+  }
+
+  private String store(KeyStore keyStore, String name) throws Exception {
+    File file = temporaryFolder.newFile(name);
     try (OutputStream outputStream = new FileOutputStream(file)) {
-      target.store(outputStream, PASSWORD.toCharArray());
+      keyStore.store(outputStream, PASSWORD.toCharArray());
     }
     return file.getAbsolutePath();
   }

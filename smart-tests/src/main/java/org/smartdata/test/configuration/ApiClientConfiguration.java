@@ -20,9 +20,11 @@ package org.smartdata.test.configuration;
 import io.arenadata.test.model.UserRole;
 import io.arenadata.test.service.UserProvider;
 import io.restassured.builder.RequestSpecBuilder;
+import io.restassured.config.SSLConfig;
 import lombok.Setter;
 import org.smartdata.client.generated.invoker.ApiClient;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -31,7 +33,6 @@ import java.util.Base64;
 import static io.restassured.config.ObjectMapperConfig.objectMapperConfig;
 import static io.restassured.config.RestAssuredConfig.config;
 import static java.lang.String.format;
-import static org.smartdata.client.generated.invoker.ApiClient.BASE_URI;
 import static org.smartdata.client.generated.invoker.JacksonObjectMapper.jackson;
 
 @Configuration
@@ -39,6 +40,9 @@ import static org.smartdata.client.generated.invoker.JacksonObjectMapper.jackson
 public class ApiClientConfiguration {
   @Autowired
   private UserProvider<UserRole> ssmUserProvider;
+
+  @Value("${general.base-url}")
+  private String baseUrl;
 
   @Bean
   public ApiClient apiClient() {
@@ -50,9 +54,16 @@ public class ApiClientConfiguration {
     String user = ssmUserProvider.getUserModel(UserRole.OWNER).getLogin();
     String password = ssmUserProvider.getUserModel(UserRole.OWNER).getPassword();
     String credentials = Base64.getEncoder().encodeToString((format("%s:%s", user, password)).getBytes());
+    var config = config().objectMapperConfig(objectMapperConfig().defaultObjectMapper(jackson()));
+    if (baseUrl.startsWith("https://")) {
+      config = config.sslConfig(SSLConfig.sslConfig()
+          .trustStoreType("PKCS12")
+          .trustStore("env/ssl/truststore.p12", "password")
+          .strictHostnames());
+    }
     return new RequestSpecBuilder()
-        .setBaseUri(BASE_URI)
-        .setConfig(config().objectMapperConfig(objectMapperConfig().defaultObjectMapper(jackson())))
+        .setBaseUri(baseUrl)
+        .setConfig(config)
         .addHeader("Authorization", format("Basic %s", credentials));
   }
 }
