@@ -91,13 +91,13 @@ public class SsmTestConfiguration {
 
   @Bean("hostService")
   @ConfigurationProperties(prefix = "docker-compose-service")
-  @ConditionalOnProperty(name = "env-type", havingValue = "docker")
+  @ConditionalOnProperty(name = "general.env-type", havingValue = "docker")
   public HostService dockerHostService(ContainerManager containerManager, GeneralConfiguration generalConfiguration) {
     return new DockerComposeService(containerManager, generalConfiguration);
   }
 
   @Bean("hostService")
-  @ConditionalOnProperty(name = "env-type", havingValue = "remote")
+  @ConditionalOnProperty(name = "general.env-type", havingValue = "remote")
   public HostService remoteHostService(HostCommandExecutor hostCommandExecutor,
                                        GeneralConfiguration generalConfiguration) {
     return new RemoteHostService(hostCommandExecutor, generalConfiguration);

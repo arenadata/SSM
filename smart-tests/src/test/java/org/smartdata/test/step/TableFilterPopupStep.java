@@ -25,7 +25,7 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDateTime;
 
 import static com.codeborne.selenide.Condition.exactValue;
-import static io.arenadata.test.util.constant.TimeoutConstants.DEFAULT_WEB_ELEMENT_TIMEOUT;
+import static io.arenadata.test.util.constant.TimeoutConstants.DEFAULT_TIMEOUT;
 import static org.smartdata.test.element.TableFilterPopupElement.DATA_PICKER_APPLY_BUTTON;
 import static org.smartdata.test.element.TableFilterPopupElement.DATA_PICKER_CALENDAR_TAB_BUTTON;
 import static org.smartdata.test.element.TableFilterPopupElement.TEXT_FILTER_INPUT;
@@ -65,8 +65,8 @@ public class TableFilterPopupStep extends BaseWebStep {
 
   @Step("Check range values in the data picker popup")
   public TableFilterPopupStep checkDataPickerRangeValues(String from, String to) {
-    getDatePickerRangeInput(FROM_TIME_INPUT_LABEL).shouldHave(exactValue(from), DEFAULT_WEB_ELEMENT_TIMEOUT);
-    getDatePickerRangeInput(TO_TIME_INPUT_LABEL).shouldHave(exactValue(to), DEFAULT_WEB_ELEMENT_TIMEOUT);
+    getDatePickerRangeInput(FROM_TIME_INPUT_LABEL).shouldHave(exactValue(from), DEFAULT_TIMEOUT);
+    getDatePickerRangeInput(TO_TIME_INPUT_LABEL).shouldHave(exactValue(to), DEFAULT_TIMEOUT);
     return this;
   }
 

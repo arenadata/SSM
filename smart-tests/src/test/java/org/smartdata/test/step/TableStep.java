@@ -40,7 +40,7 @@ import static com.codeborne.selenide.Condition.attributeMatching;
 import static com.codeborne.selenide.Condition.not;
 import static com.codeborne.selenide.Condition.text;
 import static io.arenadata.test.util.Utils.waitUntil;
-import static io.arenadata.test.util.constant.TimeoutConstants.DEFAULT_WEB_ELEMENT_TIMEOUT;
+import static io.arenadata.test.util.constant.TimeoutConstants.DEFAULT_TIMEOUT;
 import static io.arenadata.test.util.constant.TimeoutConstants.SHORT_WAIT_PARAMS;
 import static java.time.ZoneOffset.UTC;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -106,7 +106,7 @@ public class TableStep extends BaseWebStep {
 
   @Step("Check table has row values {expectedValues} in {tableType} table {column} column with table order")
   public TableStep checkColumnValues(TableType tableType, TableColumn column, List<String> expectedValues) {
-    getAllColumnCells(tableType, column).shouldHave(exactTexts(expectedValues), DEFAULT_WEB_ELEMENT_TIMEOUT);
+    getAllColumnCells(tableType, column).shouldHave(exactTexts(expectedValues), DEFAULT_TIMEOUT);
     return this;
   }
 
@@ -137,13 +137,13 @@ public class TableStep extends BaseWebStep {
   @Step("Check sorting indicator on {tableType} table {column} column is {sortOrder}")
   public TableStep checkSelectedSorting(TableType tableType, TableColumn column, SortOrder sortOrder) {
     SelenideElement columnHeader = getSortingColumnHeader(tableType, column);
-    columnHeader.shouldHave(attributeMatching("class", ".*is-sorted.*"), DEFAULT_WEB_ELEMENT_TIMEOUT);
+    columnHeader.shouldHave(attributeMatching("class", ".*is-sorted.*"), DEFAULT_TIMEOUT);
     if (sortOrder == ASC) {
       columnHeader.$x(SORTING_ARROW_XPATH)
-          .shouldNotHave(attributeMatching("class", ".*arrow_desc.*"), DEFAULT_WEB_ELEMENT_TIMEOUT);
+          .shouldNotHave(attributeMatching("class", ".*arrow_desc.*"), DEFAULT_TIMEOUT);
     } else {
       columnHeader.$x(SORTING_ARROW_XPATH)
-          .shouldHave(attributeMatching("class", ".*arrow_desc.*"), DEFAULT_WEB_ELEMENT_TIMEOUT);
+          .shouldHave(attributeMatching("class", ".*arrow_desc.*"), DEFAULT_TIMEOUT);
     }
     return this;
   }
@@ -288,13 +288,13 @@ public class TableStep extends BaseWebStep {
   public TableStep checkAllColumnCellsTextEqual(int expectedRowsCount, TableColumn tableColumn, String value) {
     String[] expectedValues = new String[expectedRowsCount];
     Arrays.fill(expectedValues, value);
-    getAllColumnCells(tableColumn).shouldHave(exactTexts(expectedValues), DEFAULT_WEB_ELEMENT_TIMEOUT);
+    getAllColumnCells(tableColumn).shouldHave(exactTexts(expectedValues), DEFAULT_TIMEOUT);
     return this;
   }
 
   @Step("Check {tableColumn} column contains exact values: '{values}'")
   public TableStep checkColumnCellsContainsValues(TableColumn tableColumn, String... values) {
-    getAllColumnCells(tableColumn).shouldHave(containExactTextsCaseSensitive(values), DEFAULT_WEB_ELEMENT_TIMEOUT);
+    getAllColumnCells(tableColumn).shouldHave(containExactTextsCaseSensitive(values), DEFAULT_TIMEOUT);
     return this;
   }
 
@@ -305,7 +305,7 @@ public class TableStep extends BaseWebStep {
                                               String substring) {
     String[] expectedValues = new String[expectedRowsCount];
     Arrays.fill(expectedValues, substring);
-    getAllColumnCells(tableType, tableColumn).shouldHave(texts(expectedValues), DEFAULT_WEB_ELEMENT_TIMEOUT);
+    getAllColumnCells(tableType, tableColumn).shouldHave(texts(expectedValues), DEFAULT_TIMEOUT);
     return this;
   }
 
@@ -323,7 +323,7 @@ public class TableStep extends BaseWebStep {
         SelenideElement firstTimeCell = getCellInFirstRow(column);
         String dateBeforeRefreshStr = firstTimeCell.getText();
         String dateAfterRefreshStr =
-            firstTimeCell.shouldHave(not(text(dateBeforeRefreshStr)), DEFAULT_WEB_ELEMENT_TIMEOUT).getText();
+            firstTimeCell.shouldHave(not(text(dateBeforeRefreshStr)), DEFAULT_TIMEOUT).getText();
         LocalDateTime dateBeforeRefresh = LocalDateTime.parse(dateBeforeRefreshStr, DATE_TIME_FORMATTER_UI);
         LocalDateTime dateAfterRefresh = LocalDateTime.parse(dateAfterRefreshStr, DATE_TIME_FORMATTER_UI);
         long diff = dateAfterRefresh.toEpochSecond(UTC) - dateBeforeRefresh.toEpochSecond(UTC);

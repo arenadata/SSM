@@ -35,10 +35,11 @@ import java.util.List;
 @Repository
 public class HiveMetastoreEventDaoImpl implements HiveMetastoreEventDao {
   private static final String TABLE_NAME = "hive_metastore_event";
-  private static final String SELECT_ALL =
-      "SELECT id, external_id, event_time, event_type, entity_name, entity_type, " +
-          "catalog_name, db_name, table_name, message, message_format, related_resources " +
-          "FROM " + TABLE_NAME;
+  private static final String SELECT_ALL = """
+      SELECT id, external_id, event_time, event_type, entity_name, entity_type,
+             catalog_name, db_name, table_name, message, message_format, related_resources
+      FROM %s
+      """.formatted(TABLE_NAME);
   private static final String DELETE_ALL = "DELETE FROM " + TABLE_NAME;
   private final JdbcTemplate jdbcTemplate;
 

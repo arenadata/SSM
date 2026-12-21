@@ -129,11 +129,11 @@ public class HmsConfigWebTestSuite extends SsmWebBaseSuite {
     configModifierService.addProperty(MASTER_CONF_NAME, EVENT_INCLUDE_PATTERNS_PARAM, "db1,db1\\.t.*");
     configModifierService.addProperty(MASTER_CONF_NAME, EVENT_IGNORE_PATTERNS_PARAM, ".*tb23.*");
     containerManager.start(SSM_SERVER);
-    sqlExecutor.executeSql(hiveServer2DataSource,
-        String.join("\n",
-            "CREATE DATABASE db1;",
-            "CREATE TABLE db1.tb1(i INT);",
-            "CREATE TABLE db1.tb23(i INT);"));
+    sqlExecutor.executeSql(hiveServer2DataSource, """
+        CREATE DATABASE db1;
+        CREATE TABLE db1.tb1(i INT);
+        CREATE TABLE db1.tb23(i INT);
+        """);
     assertNoDatabasesSyncedBeforeRule(TEST_DATABASE_1);
     startRuleAndWaitTablesOnTargetHive(TEST_DATABASE_1, "tb1");
     loginStep.loginAs(OWNER);
@@ -147,13 +147,13 @@ public class HmsConfigWebTestSuite extends SsmWebBaseSuite {
   public void testHiveEventIncludePatterns() throws Exception {
     configModifierService.addProperty(MASTER_CONF_NAME, EVENT_INCLUDE_PATTERNS_PARAM, "db1,db1\\.t.*");
     containerManager.start(SSM_SERVER);
-    sqlExecutor.executeSql(hiveServer2DataSource,
-        String.join("\n",
-            "CREATE DATABASE db1;",
-            "CREATE TABLE db1.tb1(i INT);",
-            "CREATE TABLE db1.t1(i INT);",
-            "CREATE DATABASE db2;",
-            "CREATE TABLE db2.tb1(i INT);"));
+    sqlExecutor.executeSql(hiveServer2DataSource, """
+        CREATE DATABASE db1;
+        CREATE TABLE db1.tb1(i INT);
+        CREATE TABLE db1.t1(i INT);
+        CREATE DATABASE db2;
+        CREATE TABLE db2.tb1(i INT);
+        """);
     assertNoDatabasesSyncedBeforeRule(TEST_DATABASE_1, TEST_DATABASE_2);
     startRuleAndWaitTablesOnTargetHive(TEST_DATABASE_1, "t1", "tb1");
     loginStep.loginAs(OWNER);
@@ -167,14 +167,14 @@ public class HmsConfigWebTestSuite extends SsmWebBaseSuite {
   public void testHiveEventIgnorePatterns() throws Exception {
     configModifierService.addProperty(MASTER_CONF_NAME, EVENT_IGNORE_PATTERNS_PARAM, "db1.tb.*,db2.*");
     containerManager.start(SSM_SERVER);
-    sqlExecutor.executeSql(hiveServer2DataSource,
-        String.join("\n",
-            "CREATE DATABASE db1;",
-            "CREATE TABLE db1.tb1(i INT);",
-            "CREATE TABLE db1.t1(i INT);",
-            "CREATE DATABASE db2;",
-            "CREATE TABLE db2.tb1(i INT);",
-            "CREATE TABLE db2.t1(i INT);"));
+    sqlExecutor.executeSql(hiveServer2DataSource, """
+        CREATE DATABASE db1;
+        CREATE TABLE db1.tb1(i INT);
+        CREATE TABLE db1.t1(i INT);
+        CREATE DATABASE db2;
+        CREATE TABLE db2.tb1(i INT);
+        CREATE TABLE db2.t1(i INT);
+        """);
     assertNoDatabasesSyncedBeforeRule(TEST_DATABASE_1, TEST_DATABASE_2);
     startRuleAndWaitTablesOnTargetHive(TEST_DATABASE_1, "t1");
     loginStep.loginAs(OWNER);
