@@ -76,10 +76,11 @@ public class HmsSyncRuleFilterEventsWebTestSuite extends SsmWebBaseSuite {
 
   private static final String HMS_SYNC_RULE_TEMPLATE =
       "hms : name matches \"%s.*\" | hms-sync -dest thrift://target-hive-metastore:9083/ -cascade -nameservice_rename \"source target\"";
-  private static final String ALL_FILTERABLE_TYPES_SQL = String.join("\n",
-      "CREATE DATABASE db1;",
-      "ALTER DATABASE db1 SET DBPROPERTIES ('Date' = '2026-01-13');",
-      "DROP DATABASE db1;");
+  private static final String ALL_FILTERABLE_TYPES_SQL = """
+      CREATE DATABASE db1;
+      ALTER DATABASE db1 SET DBPROPERTIES ('Date' = '2026-01-13');
+      DROP DATABASE db1;
+      """;
   private static final String TEST_DATABASE_1 = "db1";
 
   @BeforeMethod
@@ -87,8 +88,10 @@ public class HmsSyncRuleFilterEventsWebTestSuite extends SsmWebBaseSuite {
     hmsStep.restoreEnv(true);
   }
 
+  @Override
   @BeforeMethod(dependsOnMethods = "restoreEnv")
-  public void testPrepare() {
+  public void init() {
+    super.init();
     loginStep.loginAs(UserRole.OWNER);
   }
 

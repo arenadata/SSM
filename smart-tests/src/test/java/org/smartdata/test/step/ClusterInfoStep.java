@@ -26,7 +26,7 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDateTime;
 
 import static com.codeborne.selenide.Condition.attributeMatching;
-import static io.arenadata.test.util.constant.TimeoutConstants.DEFAULT_WEB_ELEMENT_TIMEOUT;
+import static io.arenadata.test.util.constant.TimeoutConstants.DEFAULT_TIMEOUT;
 import static java.time.ZoneOffset.UTC;
 import static org.smartdata.test.element.ClusterInfoPageElement.ClusterInfoTableColumn.REGISTER_TIME;
 import static org.smartdata.test.element.ClusterInfoPageElement.FILES_IN_CACHE_TAB;
@@ -61,7 +61,7 @@ public class ClusterInfoStep extends BaseWebStep {
   @Step("Open 'Files in cache' tab")
   public ClusterInfoStep openFilesInCacheTab() {
     waitAndClick(FILES_IN_CACHE_TAB);
-    FILES_IN_CACHE_TAB.should(attributeMatching("class", ".*active.*"), DEFAULT_WEB_ELEMENT_TIMEOUT);
+    FILES_IN_CACHE_TAB.should(attributeMatching("class", ".*active.*"), DEFAULT_TIMEOUT);
     return this;
   }
 }

@@ -22,6 +22,7 @@ import io.qameta.allure.Feature;
 import io.qameta.allure.Step;
 import io.qameta.allure.Story;
 import io.qameta.allure.TmsLink;
+import lombok.SneakyThrows;
 import org.smartdata.test.annotation.RequiredComponents;
 import org.smartdata.test.dao.impl.HiveSyncProgressDaoImpl;
 import org.smartdata.test.element.ActionsPageElement.ActionsTableColumn;
@@ -98,9 +99,16 @@ public class HmsConfigWebTestSuite extends SsmWebBaseSuite {
       "hms : name matches \"*.*\" | hms-sync -dest thrift://target-hive-metastore:9083/ -cascade -nameservice_rename \"source target\"";
   private static final Duration AWAITILITY_PULL_INTERVAL = Duration.ofMillis(1000);
 
+  @Override
   @BeforeMethod
-  public void restoreEnv() throws IOException {
+  @SneakyThrows(IOException.class)
+  public void init() {
     hmsStep.restoreEnv(false);
+  }
+
+  private void startSsmAndOpenBrowser() {
+    containerManager.start(SSM_SERVER);
+    super.init();
   }
 
   @TmsLink("136403")
@@ -128,12 +136,12 @@ public class HmsConfigWebTestSuite extends SsmWebBaseSuite {
   public void testHiveEventIncludeAndIgnorePatterns() throws Exception {
     configModifierService.addProperty(MASTER_CONF_NAME, EVENT_INCLUDE_PATTERNS_PARAM, "db1,db1\\.t.*");
     configModifierService.addProperty(MASTER_CONF_NAME, EVENT_IGNORE_PATTERNS_PARAM, ".*tb23.*");
-    containerManager.start(SSM_SERVER);
-    sqlExecutor.executeSql(hiveServer2DataSource,
-        String.join("\n",
-            "CREATE DATABASE db1;",
-            "CREATE TABLE db1.tb1(i INT);",
-            "CREATE TABLE db1.tb23(i INT);"));
+    startSsmAndOpenBrowser();
+    sqlExecutor.executeSql(hiveServer2DataSource, """
+        CREATE DATABASE db1;
+        CREATE TABLE db1.tb1(i INT);
+        CREATE TABLE db1.tb23(i INT);
+        """);
     assertNoDatabasesSyncedBeforeRule(TEST_DATABASE_1);
     startRuleAndWaitTablesOnTargetHive(TEST_DATABASE_1, "tb1");
     loginStep.loginAs(OWNER);
@@ -146,14 +154,14 @@ public class HmsConfigWebTestSuite extends SsmWebBaseSuite {
   @Test(description = "Check smart.hive.event.include.patterns")
   public void testHiveEventIncludePatterns() throws Exception {
     configModifierService.addProperty(MASTER_CONF_NAME, EVENT_INCLUDE_PATTERNS_PARAM, "db1,db1\\.t.*");
-    containerManager.start(SSM_SERVER);
-    sqlExecutor.executeSql(hiveServer2DataSource,
-        String.join("\n",
-            "CREATE DATABASE db1;",
-            "CREATE TABLE db1.tb1(i INT);",
-            "CREATE TABLE db1.t1(i INT);",
-            "CREATE DATABASE db2;",
-            "CREATE TABLE db2.tb1(i INT);"));
+    startSsmAndOpenBrowser();
+    sqlExecutor.executeSql(hiveServer2DataSource, """
+        CREATE DATABASE db1;
+        CREATE TABLE db1.tb1(i INT);
+        CREATE TABLE db1.t1(i INT);
+        CREATE DATABASE db2;
+        CREATE TABLE db2.tb1(i INT);
+        """);
     assertNoDatabasesSyncedBeforeRule(TEST_DATABASE_1, TEST_DATABASE_2);
     startRuleAndWaitTablesOnTargetHive(TEST_DATABASE_1, "t1", "tb1");
     loginStep.loginAs(OWNER);
@@ -166,15 +174,15 @@ public class HmsConfigWebTestSuite extends SsmWebBaseSuite {
   @Test(description = "Check smart.hive.event.ignore.patterns")
   public void testHiveEventIgnorePatterns() throws Exception {
     configModifierService.addProperty(MASTER_CONF_NAME, EVENT_IGNORE_PATTERNS_PARAM, "db1.tb.*,db2.*");
-    containerManager.start(SSM_SERVER);
-    sqlExecutor.executeSql(hiveServer2DataSource,
-        String.join("\n",
-            "CREATE DATABASE db1;",
-            "CREATE TABLE db1.tb1(i INT);",
-            "CREATE TABLE db1.t1(i INT);",
-            "CREATE DATABASE db2;",
-            "CREATE TABLE db2.tb1(i INT);",
-            "CREATE TABLE db2.t1(i INT);"));
+    startSsmAndOpenBrowser();
+    sqlExecutor.executeSql(hiveServer2DataSource, """
+        CREATE DATABASE db1;
+        CREATE TABLE db1.tb1(i INT);
+        CREATE TABLE db1.t1(i INT);
+        CREATE DATABASE db2;
+        CREATE TABLE db2.tb1(i INT);
+        CREATE TABLE db2.t1(i INT);
+        """);
     assertNoDatabasesSyncedBeforeRule(TEST_DATABASE_1, TEST_DATABASE_2);
     startRuleAndWaitTablesOnTargetHive(TEST_DATABASE_1, "t1");
     loginStep.loginAs(OWNER);
@@ -210,7 +218,7 @@ public class HmsConfigWebTestSuite extends SsmWebBaseSuite {
 
   @Step("Fixture check HiveSyncProgress flush interval in period between {atLeast} and {atMost}")
   private void checkHiveSyncProgressFlushIntervalFixture(Duration atLeast, Duration atMost) {
-    containerManager.start(SSM_SERVER);
+    startSsmAndOpenBrowser();
     assertThat(hiveSyncProgressDao.findAll()).isEmpty();
     loginStep.loginAs(OWNER);
     menuStep.openRulesPage();

@@ -99,8 +99,10 @@ public class HmsSyncRuleWebTestSuite extends SsmWebBaseSuite {
     hmsStep.restoreEnv(true);
   }
 
+  @Override
   @BeforeMethod(dependsOnMethods = "restoreEnv")
-  public void testPrepare() {
+  public void init() {
+    super.init();
     loginStep.loginAs(UserRole.OWNER);
     menuStep.openRulesPage();
   }
@@ -121,25 +123,25 @@ public class HmsSyncRuleWebTestSuite extends SsmWebBaseSuite {
   @Story("HMS Sync entities")
   @Test(description = "Check HMS rule for constraints")
   public void testHmsRuleForConstraints() {
-    prepareRuleAndDataFixture(
-        format(HMS_SYNC_RULE_TEMPLATE, TEST_DATABASE_1),
-        String.join("\n",
-            "CREATE DATABASE db1;",
-            "CREATE TABLE db1.students (id INT, name STRING NOT NULL, email STRING DEFAULT 'unknown');"));
+    prepareRuleAndDataFixture(format(HMS_SYNC_RULE_TEMPLATE, TEST_DATABASE_1), """
+        CREATE DATABASE db1;
+        CREATE TABLE db1.students (id INT, name STRING NOT NULL, email STRING DEFAULT 'unknown');
+        """);
     checkSuccessSyncActions(4, TEST_DATABASE_1);
     assertHivesConstraintsEquals(TEST_DATABASE_1, "students", 2);
-    sqlExecutor.executeSql(hiveServer2DataSource,
-        String.join("\n",
-            "ALTER TABLE db1.students ADD CONSTRAINT students_pk PRIMARY KEY (id) DISABLE NOVALIDATE;",
-            "CREATE TABLE db1.students_data (data_id INT, student_id INT);",
-            "ALTER TABLE db1.students_data ADD CONSTRAINT students_data_fk FOREIGN KEY (student_id) REFERENCES db1.students(id) DISABLE NOVALIDATE;"));
+    sqlExecutor.executeSql(hiveServer2DataSource, """
+        ALTER TABLE db1.students ADD CONSTRAINT students_pk PRIMARY KEY (id) DISABLE NOVALIDATE;
+        CREATE TABLE db1.students_data (data_id INT, student_id INT);
+        ALTER TABLE db1.students_data ADD CONSTRAINT students_data_fk
+            FOREIGN KEY (student_id) REFERENCES db1.students(id) DISABLE NOVALIDATE;
+        """);
     checkSuccessSyncActions(7, TEST_DATABASE_1);
     assertHivesConstraintsEquals(TEST_DATABASE_1, "students", 3);
     assertHivesConstraintsEquals(TEST_DATABASE_1, "students_data", 1);
-    sqlExecutor.executeSql(hiveServer2DataSource,
-        String.join("\n",
-            "ALTER TABLE db1.students_data DROP CONSTRAINT students_data_fk;",
-            "ALTER TABLE db1.students DROP CONSTRAINT students_pk;"));
+    sqlExecutor.executeSql(hiveServer2DataSource, """
+        ALTER TABLE db1.students_data DROP CONSTRAINT students_data_fk;
+        ALTER TABLE db1.students DROP CONSTRAINT students_pk;
+        """);
     checkSuccessSyncActions(9, TEST_DATABASE_1);
     assertHivesConstraintsEquals(TEST_DATABASE_1, "students", 2);
     assertHivesConstraintsEquals(TEST_DATABASE_1, "students_data", 0);
@@ -160,11 +162,11 @@ public class HmsSyncRuleWebTestSuite extends SsmWebBaseSuite {
     sqlExecutor.executeSql(hiveServer2DataSource, "DROP DATABASE db1;");
     checkSuccessSyncActions(3, TEST_DATABASE_1);
     assertHivesDatabasesDoNotContain(TEST_DATABASE_1);
-    sqlExecutor.executeSql(hiveServer2DataSource,
-        String.join("\n",
-            "CREATE DATABASE db1;",
-            "CREATE TABLE db1.t1 (id INT);",
-            "DROP DATABASE db1 CASCADE;"));
+    sqlExecutor.executeSql(hiveServer2DataSource, """
+        CREATE DATABASE db1;
+        CREATE TABLE db1.t1 (id INT);
+        DROP DATABASE db1 CASCADE;
+        """);
     checkSuccessSyncActions(7, TEST_DATABASE_1);
   }
 
@@ -191,12 +193,11 @@ public class HmsSyncRuleWebTestSuite extends SsmWebBaseSuite {
   @Story("HMS Sync entities")
   @Test(description = "Check HMS rule for partitions")
   public void testHmsRuleForPartitions() {
-    prepareRuleAndDataFixture(
-        format(HMS_SYNC_RULE_TEMPLATE, TEST_DATABASE_1),
-        String.join("\n",
-            "CREATE DATABASE db1;",
-            "CREATE TABLE db1.clients (id INT, name STRING) PARTITIONED BY (month STRING);",
-            "ALTER TABLE db1.clients ADD PARTITION (month='december');"));
+    prepareRuleAndDataFixture(format(HMS_SYNC_RULE_TEMPLATE, TEST_DATABASE_1), """
+        CREATE DATABASE db1;
+        CREATE TABLE db1.clients (id INT, name STRING) PARTITIONED BY (month STRING);
+        ALTER TABLE db1.clients ADD PARTITION (month='december');
+        """);
     checkSuccessSyncActions(3, TEST_DATABASE_1);
     assertHivesPartitionsEquals("db1.clients", "month=december");
     sqlExecutor.executeSql(hiveServer2DataSource,
@@ -221,11 +222,10 @@ public class HmsSyncRuleWebTestSuite extends SsmWebBaseSuite {
     colJ.put("col_name", "j");
     colJ.put("data_type", "string");
     colJ.put("comment", "");
-    prepareRuleAndDataFixture(
-        format(HMS_SYNC_RULE_TEMPLATE, TEST_DATABASE_1),
-        String.join("\n",
-            "CREATE DATABASE db1;",
-            "CREATE TABLE db1.t1 (i INT);"));
+    prepareRuleAndDataFixture(format(HMS_SYNC_RULE_TEMPLATE, TEST_DATABASE_1), """
+        CREATE DATABASE db1;
+        CREATE TABLE db1.t1 (i INT);
+        """);
     checkSuccessSyncActions(2, TEST_DATABASE_1);
     assertHivesTableColumnsEqual("db1.t1", Collections.singletonList(colI));
     sqlExecutor.executeSql(hiveServer2DataSource, "ALTER TABLE db1.t1 ADD COLUMNS (j STRING);");

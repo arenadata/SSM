@@ -122,7 +122,8 @@ public class HmsTestSuite extends SsmBaseSuite {
   public void testHiveEventSyncFullTrue() throws Exception {
     configModifierService.addProperty(MASTER_CONF_NAME, EVENT_SYNC_FULL_PARAM, "true");
     List<Long> eventsIds = setupEventsIdsForSyncFullTests();
-    containerManager.restart(SSM_SERVER);
+    containerManager.stop(SSM_SERVER);
+    containerManager.start(SSM_SERVER);
     assertThat(hiveMetastoreEventDao.findAll())
         .extracting(HiveMetastoreEventEntity::getId)
         .doesNotContainAnyElementsOf(eventsIds);
@@ -134,7 +135,8 @@ public class HmsTestSuite extends SsmBaseSuite {
   public void testHiveEventSyncFullFalse() throws Exception {
     configModifierService.addProperty(MASTER_CONF_NAME, EVENT_SYNC_FULL_PARAM, "false");
     List<Long> eventsIds = setupEventsIdsForSyncFullTests();
-    containerManager.restart(SSM_SERVER);
+    containerManager.stop(SSM_SERVER);
+    containerManager.start(SSM_SERVER);
     assertThat(hiveMetastoreEventDao.findAll())
         .extracting(HiveMetastoreEventEntity::getId)
         .containsExactlyElementsOf(eventsIds);
