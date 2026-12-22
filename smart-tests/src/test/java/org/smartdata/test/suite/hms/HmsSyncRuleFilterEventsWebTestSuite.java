@@ -88,8 +88,10 @@ public class HmsSyncRuleFilterEventsWebTestSuite extends SsmWebBaseSuite {
     hmsStep.restoreEnv(true);
   }
 
+  @Override
   @BeforeMethod(dependsOnMethods = "restoreEnv")
-  public void testPrepare() {
+  public void init() {
+    super.init();
     loginStep.loginAs(UserRole.OWNER);
   }
 
