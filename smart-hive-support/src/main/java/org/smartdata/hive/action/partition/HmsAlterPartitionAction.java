@@ -50,23 +50,68 @@ public class HmsAlterPartitionAction extends HmsAction {
 
     renameNameService(partition.getSd());
 
-    if (Objects.equals(oldPartition.getValues(), partition.getValues())) {
+    boolean renamed = !Objects.equals(oldPartition.getValues(), partition.getValues());
+    runIdempotently(
+        () -> alterPartition(oldPartition, partition, renamed),
+        failure -> resolveAlterFailure(oldPartition, partition, renamed));
+
+    appendLog("Partitions was successfully altered");
+  }
+
+  private void alterPartition(Partition oldPartition, Partition partition, boolean renamed)
+      throws Exception {
+    if (!renamed) {
       getMetastoreClient().alter_partition(
-            oldPartition.getDbName(),
-            oldPartition.getTableName(),
-            partition
+          oldPartition.getDbName(),
+          oldPartition.getTableName(),
+          partition
       );
     } else {
       getMetastoreClient().renamePartition(
-            oldPartition.getCatName(),
-            oldPartition.getDbName(),
-            oldPartition.getTableName(),
-            oldPartition.getValues(),
-            partition,
-            null
+          oldPartition.getCatName(),
+          oldPartition.getDbName(),
+          oldPartition.getTableName(),
+          oldPartition.getValues(),
+          partition,
+          null
       );
     }
+  }
 
-    appendLog("Partitions was successfully altered");
+  private boolean resolveAlterFailure(Partition oldPartition, Partition partition,
+      boolean renamed) throws Exception {
+    if (!partitionExists(oldPartition)) {
+      return skip("partition %s doesn't exist", oldPartition.getValues());
+    }
+    if (renamed && partitionExists(partition)) {
+      replaceWithRenamedPartition(oldPartition, partition);
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * The renamed partition exists if the destination is ahead of the replayed event, while
+   * the old one may have been recreated by the replayed creation. The old partition is dropped,
+   * otherwise no later event removes it.
+   */
+  private void replaceWithRenamedPartition(Partition oldPartition, Partition partition)
+      throws Exception {
+    appendFormatLog("Renamed partition %s already exists, dropping %s and altering %s to the "
+        + "event state", partition.getValues(), oldPartition.getValues(), partition.getValues());
+    getMetastoreClient().dropPartition(
+        oldPartition.getDbName(),
+        oldPartition.getTableName(),
+        oldPartition.getValues(),
+        // deleteData
+        false);
+    getMetastoreClient().alter_partition(
+        partition.getDbName(), partition.getTableName(), partition);
+  }
+
+  private boolean partitionExists(Partition partition) throws Exception {
+    return tableExists(partition.getDbName(), partition.getTableName())
+        && found(() -> getMetastoreClient().getPartition(
+        partition.getDbName(), partition.getTableName(), partition.getValues()));
   }
 }

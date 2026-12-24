@@ -41,8 +41,9 @@ public class HmsDropTableColumnStatsAction extends HmsAction {
     appendFormatLog("Dropping column stats for table column %s.%s.%s",
         message.getDB(), getTableName(), message.getColName());
 
-    getMetastoreClient().deleteTableColumnStatistics(
-        message.getDB(), getTableName(), message.getColName(), null);
+    dropIfExists("column stats of " + message.getColName(),
+        () -> getMetastoreClient().deleteTableColumnStatistics(
+            message.getDB(), getTableName(), message.getColName(), null));
 
     appendLog("Table column stats were successfully updated");
   }

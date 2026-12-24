@@ -40,10 +40,11 @@ public class HmsDropConstraintAction extends HmsAction {
         message.getDB(),
         message.getTable());
 
-    getMetastoreClient().dropConstraint(
-        message.getDB(),
-        message.getTable(),
-        message.getConstraint());
+    dropIfExists("constraint " + message.getConstraint(),
+        () -> getMetastoreClient().dropConstraint(
+            message.getDB(),
+            message.getTable(),
+            message.getConstraint()));
 
     appendLog("Constraint was successfully dropped");
   }

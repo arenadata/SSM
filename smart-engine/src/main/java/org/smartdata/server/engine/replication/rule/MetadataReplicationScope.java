@@ -29,7 +29,8 @@ import static org.smartdata.server.engine.replication.rule.ReplicationRuleSuppor
 /**
  * What the metadata rule of the database replicates: target, tables and events.
  * A launched rule can be continued by the new one from the last handled event only if
- * the new rule replicates nothing skipped by the old one: skipped events aren't replayed.
+ * the new rule replicates nothing skipped by the old one. Otherwise the new rule starts
+ * from the beginning, since skipped events aren't replayed.
  */
 public class MetadataReplicationScope {
   private final long targetClusterId;

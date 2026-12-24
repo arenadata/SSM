@@ -52,15 +52,59 @@ public class HmsAlterTableAction extends HmsAction {
         message.getDB(),
         table.getTableName());
 
+    Table oldTable = message.getTableObjBefore();
     if (message.getIsTruncateOp()) {
-      truncateTable(message.getTableObjBefore());
+      runIdempotently(() -> truncateTable(oldTable),
+          failure -> !tableExists(oldTable.getDbName(), oldTable.getTableName())
+              && skip("table %s doesn't exist", fullName(oldTable)));
       return;
     }
 
-    Table oldTable = message.getTableObjBefore();
-    getMetastoreClient().alter_table(oldTable.getDbName(), oldTable.getTableName(), table);
+    runIdempotently(
+        () -> getMetastoreClient().alter_table(
+            oldTable.getDbName(), oldTable.getTableName(), table),
+        failure -> resolveAlterFailure(failure, oldTable, table));
 
     appendLog("Table was successfully altered");
+  }
+
+  private boolean resolveAlterFailure(TException failure, Table oldTable, Table table)
+      throws Exception {
+    if (!tableExists(oldTable.getDbName(), oldTable.getTableName())) {
+      return skip("table %s doesn't exist", fullName(oldTable));
+    }
+    if (isRenamed(oldTable, table) && tableExists(table.getDbName(), table.getTableName())) {
+      replaceWithRenamedTable(oldTable, table);
+      return true;
+    }
+    return skipRejectedTableState(failure, oldTable.getDbName(), oldTable.getTableName());
+  }
+
+  /**
+   * The renamed table exists if the destination is ahead of the replayed event, while the old
+   * one may have been recreated by the replayed creation. The old table is dropped, otherwise
+   * no later event removes it.
+   */
+  private void replaceWithRenamedTable(Table oldTable, Table table) throws Exception {
+    appendFormatLog("Renamed table %s already exists, dropping %s and altering %s to the event "
+        + "state", fullName(table), fullName(oldTable), fullName(table));
+    getMetastoreClient().dropTable(
+        oldTable.getDbName(),
+        oldTable.getTableName(),
+        // deleteData
+        false,
+        // ignoreUnknownTab
+        true);
+    alterTableToEventState(table.getDbName(), table.getTableName(), table);
+  }
+
+  private static boolean isRenamed(Table oldTable, Table table) {
+    return !oldTable.getDbName().equalsIgnoreCase(table.getDbName())
+        || !oldTable.getTableName().equalsIgnoreCase(table.getTableName());
+  }
+
+  private static String fullName(Table table) {
+    return table.getDbName() + "." + table.getTableName();
   }
 
   private void truncateTable(Table table) throws TException {

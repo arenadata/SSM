@@ -41,8 +41,8 @@ public class HmsDropFunctionAction extends HmsAction {
         message.getDB(),
         message.getFunctionName());
 
-    getMetastoreClient().dropFunction(
-        message.getDB(), message.getFunctionName());
+    dropIfExists("function " + message.getDB() + "." + message.getFunctionName(),
+        () -> getMetastoreClient().dropFunction(message.getDB(), message.getFunctionName()));
 
     appendLog("Function was successfully dropped");
   }
