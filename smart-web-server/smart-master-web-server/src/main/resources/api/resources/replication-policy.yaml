@@ -22,9 +22,9 @@ put:
   summary: Update replication policy
   description: |
     Policy status is kept. Active policy should be paused before the update, completed policy
-    can't be updated. If the policy has already been launched, then metadata replication
-    of the databases, which remain in the policy, can't be extended to other tables, events
-    or target cluster
+    can't be updated. If metadata replication of the launched policy is extended to other
+    tables, events or target cluster, then the history of the affected databases is replicated
+    again from the start
   operationId: updateReplicationPolicy
   parameters:
     - $ref: '../parameters/common/id.yaml'

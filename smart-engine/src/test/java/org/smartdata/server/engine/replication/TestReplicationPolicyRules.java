@@ -74,7 +74,7 @@ public class TestReplicationPolicyRules extends ReplicationPolicyTestBase {
         "DATA /external/db1",
         "DATA /warehouse/db1/",
         "DATA /warehouse/db1");
-    assertEquals("hms: name matches \"db1.*\" | hms-sync -dest thrift://backup:9083 "
+    assertEquals("hms: name matches \"db1.*\" | hms-sync -dest thrift://backup:9083 -idempotent "
             + "-nameservice_rename \"ns1 backup\"",
         getRule(policyId, METADATA, "db1").getTextRepresentation());
     assertEquals("file: path matches \"/warehouse/db1/*\" | sync -dest hdfs://backup/warehouse/db1/ "
@@ -199,16 +199,17 @@ public class TestReplicationPolicyRules extends ReplicationPolicyTestBase {
     assertNotEquals(metadataRuleId, newMetadataRuleId);
     assertProgress(newMetadataRuleId, 42L);
 
-    // the events skipped by the launched rule can't be included
-    Set<Long> ruleIds = getRuleIds(policyId);
-    assertThrows(StateTransitionException.class,
-        () -> policyManager.updatePolicy(policyId, updatedPolicy));
-    assertEquals(narrowedPolicy, policyManager.getPolicy(policyId));
-    assertEquals(ruleIds, getRuleIds(policyId));
-
     policyManager.startPolicy(policyId);
     assertRuleStates(policyId, RuleState.ACTIVE);
     assertProgress(newMetadataRuleId, 42L);
+
+    // the rule including the events skipped by the launched rule starts from the beginning
+    policyManager.pausePolicy(policyId);
+    policyManager.updatePolicy(policyId, updatedPolicy);
+    long widenedMetadataRuleId = getRule(policyId, METADATA, "db1").getId();
+    assertNotEquals(newMetadataRuleId, widenedMetadataRuleId);
+    assertNoProgress(widenedMetadataRuleId);
+    assertFalse(getRule(policyId, METADATA, "db1").getTextRepresentation().contains("-include"));
   }
 
   @Test
@@ -226,16 +227,22 @@ public class TestReplicationPolicyRules extends ReplicationPolicyTestBase {
         policyId, policy.toBuilder().source(tables("db1", "sales")).build());
     assertProgress(getRule(policyId, METADATA, "db1").getId(), 7L);
 
-    Set<Long> ruleIds = getRuleIds(policyId);
+    // the rule replicating the tables skipped by the launched rule starts from the beginning
     for (ReplicationSource widenedSource : Arrays.asList(
         tables("db1", "clients", "sales"),
         databases("db1"),
         narrowedPolicy.getSource().toBuilder().tables(null).tableNameRegex("sal*").build())) {
-      assertThrows(StateTransitionException.class, () -> policyManager.updatePolicy(
-          policyId, narrowedPolicy.toBuilder().source(widenedSource).build()));
+      long launchedRuleId = getRule(policyId, METADATA, "db1").getId();
+      daoProvider.hmsSyncProgressDao().upsert(Collections.singletonMap(launchedRuleId, 7L));
+
+      policyManager.updatePolicy(
+          policyId, narrowedPolicy.toBuilder().source(widenedSource).build());
+      long widenedRuleId = getRule(policyId, METADATA, "db1").getId();
+      assertNotEquals(launchedRuleId, widenedRuleId);
+      assertNoProgress(widenedRuleId);
+
+      policyManager.updatePolicy(policyId, narrowedPolicy);
     }
-    assertEquals(narrowedPolicy, policyManager.getPolicy(policyId));
-    assertEquals(ruleIds, getRuleIds(policyId));
   }
 
   @Test
@@ -496,6 +503,10 @@ public class TestReplicationPolicyRules extends ReplicationPolicyTestBase {
   private void assertProgress(long ruleId, long lastHandledEventId) {
     assertEquals(Optional.of(lastHandledEventId),
         daoProvider.hmsSyncProgressDao().getLastHandledEventId(ruleId));
+  }
+
+  private void assertNoProgress(long ruleId) {
+    assertEquals(Optional.empty(), daoProvider.hmsSyncProgressDao().getLastHandledEventId(ruleId));
   }
 
   private static ReplicationSource tables(String dbName, String... tableNames) {

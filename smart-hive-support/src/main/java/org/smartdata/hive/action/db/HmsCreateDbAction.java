@@ -49,8 +49,8 @@ public class HmsCreateDbAction extends HmsAction {
       db.setManagedLocationUri(renameNameService(db.getManagedLocationUri()));
     }
 
-    getMetastoreClient().createDatabase(db);
-
-    appendLog("Database was successfully created");
+    createOrAlter("Database",
+        () -> getMetastoreClient().createDatabase(db),
+        () -> getMetastoreClient().alterDatabase(db.getName(), db));
   }
 }

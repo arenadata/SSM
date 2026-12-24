@@ -97,7 +97,9 @@ public class MetadataRuleGenerator implements RuleGenerator<MetadataRuleGenerati
   private RuleAction buildAction(MetadataRuleGenerationRequest request) {
     ClusterInfo targetCluster = request.getTargetCluster();
     RuleAction action = RuleAction.action(HmsSyncAction.NAME)
-        .arg(HmsSyncAction.DEST, targetCluster.getHiveThriftUri());
+        .arg(HmsSyncAction.DEST, targetCluster.getHiveThriftUri())
+        // the rule may replay the history already applied to the target, e.g. after widening
+        .flag(HmsSyncAction.IDEMPOTENT);
 
     MetadataReplicationSettings settings = request.getSettings();
     if (settings.isCascade()) {

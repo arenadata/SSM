@@ -42,7 +42,11 @@ public class HmsAlterTableColumnStatsAction extends HmsAction {
     appendFormatLog("Updating column stats of table %s.%s",
         message.getDB(), columnStatistics.getStatsDesc().getTableName());
 
-    getMetastoreClient().updateTableColumnStatistics(columnStatistics);
+    String tableName = columnStatistics.getStatsDesc().getTableName();
+    runIdempotently(
+        () -> getMetastoreClient().updateTableColumnStatistics(columnStatistics),
+        failure -> !tableExists(message.getDB(), tableName)
+            && skip("table %s.%s doesn't exist", message.getDB(), tableName));
 
     appendLog("Table column stats were successfully updated");
   }

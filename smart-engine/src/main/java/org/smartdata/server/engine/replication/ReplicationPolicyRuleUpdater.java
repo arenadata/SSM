@@ -21,7 +21,6 @@ import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.Value;
 import lombok.extern.slf4j.Slf4j;
-import org.smartdata.exception.StateTransitionException;
 import org.smartdata.hive.rule.HmsSyncProgressDao;
 import org.smartdata.metastore.dao.ReplicationPolicyRuleDao;
 import org.smartdata.model.ClusterInfo;
@@ -157,26 +156,21 @@ class ReplicationPolicyRuleUpdater {
 
   /**
    * The progress is stored once the metadata rule is launched or continues another one.
-   * The new rule starts from it, so it can't replicate the tables, events or target skipped
-   * by the replaced rule: their past events would be lost.
+   * The new rule continues it only if it replicates nothing skipped by the replaced rule,
+   * whose past events would be lost. Otherwise it replays the database history from the start,
+   * which is safe, since policy rules apply events idempotently.
    *
-   * @return last event handled by the replaced rule, empty if it hasn't replicated anything
+   * @return last event handled by the replaced rule, empty to start from the beginning
    */
   private Optional<Long> getProgressToContinue(ReplicationPolicyRule replacedRule,
-      ReplicationPolicyInfo previousPolicy, ReplicationPolicyInfo policy)
-      throws StateTransitionException {
+      ReplicationPolicyInfo previousPolicy, ReplicationPolicyInfo policy) {
     if (replacedRule.getType() != ReplicationRuleType.METADATA) {
       return Optional.empty();
     }
     String dbName = replacedRule.getSource();
-    Optional<Long> lastEventId = hmsSyncProgressDao.getLastHandledEventId(replacedRule.getRuleId());
-    if (lastEventId.isPresent() && !MetadataReplicationScope.of(policy, dbName)
-        .isWithin(MetadataReplicationScope.of(previousPolicy, dbName))) {
-      throw new StateTransitionException("Metadata replication of the database " + dbName
-          + " can't be extended to other tables, events or target cluster, since the policy "
-          + "has already been launched");
-    }
-    return lastEventId;
+    return hmsSyncProgressDao.getLastHandledEventId(replacedRule.getRuleId())
+        .filter(lastEventId -> MetadataReplicationScope.of(policy, dbName)
+            .isWithin(MetadataReplicationScope.of(previousPolicy, dbName)));
   }
 
   /**
