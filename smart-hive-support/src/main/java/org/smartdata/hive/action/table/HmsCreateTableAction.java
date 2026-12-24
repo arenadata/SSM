@@ -46,8 +46,8 @@ public class HmsCreateTableAction extends HmsAction {
     Table table = message.getTableObj();
     renameNameService(table.getSd());
 
-    getMetastoreClient().createTable(table);
-
-    appendLog("Table was successfully created");
+    createOrAlter("Table",
+        () -> getMetastoreClient().createTable(table),
+        () -> alterTableToEventState(table.getDbName(), table.getTableName(), table));
   }
 }

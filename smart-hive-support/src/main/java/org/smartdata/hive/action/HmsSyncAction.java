@@ -24,7 +24,8 @@ import org.smartdata.action.annotation.ActionSignature;
     displayName = HmsSyncAction.NAME,
     usage = HmsSyncAction.DEST + " $dest "
         + HmsSyncAction.NAMESERVICE_RENAME + " $src_ns $trg_ns "
-        + HmsSyncAction.CASCADE
+        + HmsSyncAction.CASCADE + " "
+        + HmsSyncAction.IDEMPOTENT
 )
 public class HmsSyncAction extends HmsAction {
   public static final String NAME = "hms-sync";

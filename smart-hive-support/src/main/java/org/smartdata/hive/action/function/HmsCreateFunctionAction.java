@@ -47,9 +47,10 @@ public class HmsCreateFunctionAction extends HmsAction {
 
     updateResourceLocations(function);
 
-    getMetastoreClient().createFunction(function);
-
-    appendLog("Function was successfully created");
+    createOrAlter("Function",
+        () -> getMetastoreClient().createFunction(function),
+        () -> getMetastoreClient().alterFunction(
+            function.getDbName(), function.getFunctionName(), function));
   }
 
   private void updateResourceLocations(Function function) {

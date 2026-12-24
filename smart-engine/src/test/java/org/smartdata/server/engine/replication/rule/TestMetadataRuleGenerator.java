@@ -58,9 +58,9 @@ public class TestMetadataRuleGenerator {
 
     assertRules(result,
         "hms: name matches \"db1.*\" "
-            + "| hms-sync -dest thrift://backup:9083 -nameservice_rename \"ns1 ns2\"",
+            + "| hms-sync -dest thrift://backup:9083 -idempotent -nameservice_rename \"ns1 ns2\"",
         "hms: name matches \"db2.*\" "
-            + "| hms-sync -dest thrift://backup:9083 -nameservice_rename \"ns1 ns2\"");
+            + "| hms-sync -dest thrift://backup:9083 -idempotent -nameservice_rename \"ns1 ns2\"");
     assertEquals(List.of("db1", "db2"), sources(result));
     assertEquals(ReplicationRuleType.METADATA, result.getRules().get(0).getType());
   }
@@ -78,12 +78,12 @@ public class TestMetadataRuleGenerator {
     // nested entities of the selected tables, e.g. partitions, are also replicated
     assertRules(result,
         "hms: name matches \"db1.sales\" or name matches \"db1.sales.*\" "
-            + "| hms-sync -dest thrift://backup:9083 -nameservice_rename \"ns1 ns2\"",
+            + "| hms-sync -dest thrift://backup:9083 -idempotent -nameservice_rename \"ns1 ns2\"",
         "hms: name matches \"db2.clients\" or name matches \"db2.clients.*\" "
             + "or name matches \"db2.orders\" or name matches \"db2.orders.*\" "
-            + "| hms-sync -dest thrift://backup:9083 -nameservice_rename \"ns1 ns2\"",
+            + "| hms-sync -dest thrift://backup:9083 -idempotent -nameservice_rename \"ns1 ns2\"",
         "hms: name matches \"db3.*\" "
-            + "| hms-sync -dest thrift://backup:9083 -nameservice_rename \"ns1 ns2\"");
+            + "| hms-sync -dest thrift://backup:9083 -idempotent -nameservice_rename \"ns1 ns2\"");
   }
 
   @Test
@@ -104,7 +104,7 @@ public class TestMetadataRuleGenerator {
     assertRules(result,
         "hms: every 600s from \"2026-10-21 10:00:00Z\" to \"2026-10-22 10:00:00Z\" "
             + "| name matches \"db1.*\" "
-            + "| hms-sync -dest thrift://backup:9083 -cascade "
+            + "| hms-sync -dest thrift://backup:9083 -idempotent -cascade "
             + "-nameservice_rename \"ns1 ns2\" -include CREATE,DROP");
   }
 
@@ -117,7 +117,7 @@ public class TestMetadataRuleGenerator {
           .build());
 
       assertRules(result, "hms: name matches \"db1.*\" "
-          + "| hms-sync -dest thrift://backup:9083 -nameservice_rename \"ns1 ns2\"");
+          + "| hms-sync -dest thrift://backup:9083 -idempotent -nameservice_rename \"ns1 ns2\"");
     }
   }
 
@@ -126,7 +126,7 @@ public class TestMetadataRuleGenerator {
     assertRules(generator.generate(request(databases("db1"))
             .targetCluster(targetCluster().hdfsNameservice(SOURCE_NAMESERVICE).build())
             .build()),
-        "hms: name matches \"db1.*\" | hms-sync -dest thrift://backup:9083");
+        "hms: name matches \"db1.*\" | hms-sync -dest thrift://backup:9083 -idempotent");
   }
 
   @Test
@@ -136,7 +136,7 @@ public class TestMetadataRuleGenerator {
         .build());
 
     assertRules(result, "hms: at now | name matches \"db1.*\" "
-        + "| hms-sync -dest thrift://backup:9083 -nameservice_rename \"ns1 ns2\"");
+        + "| hms-sync -dest thrift://backup:9083 -idempotent -nameservice_rename \"ns1 ns2\"");
   }
 
   @Test
@@ -149,9 +149,9 @@ public class TestMetadataRuleGenerator {
 
     assertRules(result,
         "hms: name matches \"db1.sales_*\" "
-            + "| hms-sync -dest thrift://backup:9083 -nameservice_rename \"ns1 ns2\"",
+            + "| hms-sync -dest thrift://backup:9083 -idempotent -nameservice_rename \"ns1 ns2\"",
         "hms: name matches \"db2.sales_*\" "
-            + "| hms-sync -dest thrift://backup:9083 -nameservice_rename \"ns1 ns2\"");
+            + "| hms-sync -dest thrift://backup:9083 -idempotent -nameservice_rename \"ns1 ns2\"");
   }
 
   @Test
@@ -164,7 +164,7 @@ public class TestMetadataRuleGenerator {
 
     assertRules(result,
         "hms: name matches \"db1.sales_202?\" or name matches \"db1.sales_202?.*\" "
-            + "| hms-sync -dest thrift://backup:9083 -nameservice_rename \"ns1 ns2\"");
+            + "| hms-sync -dest thrift://backup:9083 -idempotent -nameservice_rename \"ns1 ns2\"");
   }
 
   @Test

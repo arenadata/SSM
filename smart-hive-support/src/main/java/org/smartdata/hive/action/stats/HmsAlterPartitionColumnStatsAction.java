@@ -18,6 +18,7 @@
 package org.smartdata.hive.action.stats;
 
 import org.apache.hadoop.hive.metastore.api.ColumnStatistics;
+import org.apache.hadoop.hive.metastore.api.ColumnStatisticsDesc;
 import org.apache.hadoop.hive.metastore.messaging.EventMessage;
 import org.apache.hadoop.hive.metastore.messaging.UpdatePartitionColumnStatMessage;
 import org.smartdata.action.annotation.ActionSignature;
@@ -42,7 +43,12 @@ public class HmsAlterPartitionColumnStatsAction extends HmsAction {
     appendFormatLog("Updating column stats of table partition %s.%s",
         message.getDB(), columnStatistics.getStatsDesc().getTableName());
 
-    getMetastoreClient().updatePartitionColumnStatistics(columnStatistics);
+    ColumnStatisticsDesc statsDesc = columnStatistics.getStatsDesc();
+    runIdempotently(
+        () -> getMetastoreClient().updatePartitionColumnStatistics(columnStatistics),
+        failure -> !found(() -> getMetastoreClient().getPartition(
+            message.getDB(), statsDesc.getTableName(), statsDesc.getPartName()))
+            && skip("partition %s doesn't exist", statsDesc.getPartName()));
 
     appendLog("Partition column stats were successfully updated");
   }
