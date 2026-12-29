@@ -17,13 +17,12 @@
  */
 package org.smartdata.server.engine.replication.rule;
 
-import org.apache.commons.collections4.CollectionUtils;
 import org.smartdata.hive.action.HmsSyncAction;
 import org.smartdata.model.ClusterInfo;
 import org.smartdata.model.HiveOperation;
 import org.smartdata.model.replication.MetadataReplicationSettings;
+import org.smartdata.model.replication.ReplicationRuleType;
 import org.smartdata.model.replication.ReplicationSource;
-import org.smartdata.model.replication.SourceTable;
 import org.smartdata.server.engine.replication.rule.dsl.MatchesCondition;
 import org.smartdata.server.engine.replication.rule.dsl.OrCondition;
 import org.smartdata.server.engine.replication.rule.dsl.RuleAction;
@@ -35,11 +34,11 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static org.smartdata.server.engine.replication.rule.ReplicationRuleSupport.includedEvents;
+import static org.smartdata.server.engine.replication.rule.ReplicationRuleSupport.selectedTables;
 import static org.smartdata.server.engine.replication.rule.ReplicationRuleSupport.toTrigger;
 
 /**
@@ -114,13 +113,6 @@ public class MetadataRuleGenerator implements RuleGenerator<MetadataRuleGenerati
     includedEvents(settings.getEvents(), HiveOperation.FILTERABLE_OPERATIONS)
         .ifPresent(events -> action.arg(HmsSyncAction.INCLUDE, events));
     return action;
-  }
-
-  private Set<String> selectedTables(ReplicationSource source, String dbName) {
-    return CollectionUtils.emptyIfNull(source.getTables()).stream()
-        .filter(table -> table.getDbName().equals(dbName))
-        .map(SourceTable::getName)
-        .collect(Collectors.toCollection(TreeSet::new));
   }
 
   private void validateRequest(MetadataRuleGenerationRequest request) {

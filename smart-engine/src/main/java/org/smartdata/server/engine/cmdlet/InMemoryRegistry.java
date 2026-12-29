@@ -157,7 +157,11 @@ public class InMemoryRegistry implements SmartService {
     int cmdletsToDeleteCount;
     synchronized (cmdletsToDelete) {
       cmdletsToDeleteCount = cmdletsToDelete.size();
-      cmdletsToDelete.forEach(cmdlets::remove);
+      cmdletsToDelete.stream()
+          .map(cmdlets::remove)
+          .filter(Objects::nonNull)
+          .filter(cmdlet -> CmdletState.isTerminalState(cmdlet.getState()))
+          .forEach(cmdletFinished::add);
     }
 
     Set<Long> cmdletIds = new HashSet<>(cmdlets.keySet());

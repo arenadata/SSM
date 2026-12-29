@@ -121,6 +121,11 @@ public class SmartConfKeys {
   public static final String SMART_RULE_EXECUTORS_KEY = "smart.rule.executors";
   public static final int SMART_RULE_EXECUTORS_DEFAULT = 5;
 
+  // Replication policies
+  public static final String SMART_REPLICATION_POLICY_RULES_SYNC_INTERVAL_MS_KEY =
+      "smart.replication.policy.rules.sync.interval.ms";
+  public static final long SMART_REPLICATION_POLICY_RULES_SYNC_INTERVAL_MS_DEFAULT = 60 * 1000L;
+
   public static final String SMART_CMDLET_EXECUTORS_KEY = "smart.cmdlet.executors";
   public static final int SMART_CMDLET_EXECUTORS_DEFAULT = 10;
   public static final String SMART_DISPATCH_CMDLETS_EXTRA_NUM_KEY =

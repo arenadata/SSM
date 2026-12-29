@@ -164,7 +164,9 @@ public class HmsSyncScheduler extends ActionSchedulerService {
         ruleId(actionInfo), key -> new RuleState(extractAllowedOperations(actionInfo)));
 
     boolean isNewAction = ruleState.eventsInProcessing.add(eventId);
-    if (!isNewAction) {
+    // the entity is still locked by the previously cancelled action of the event
+    boolean isResumedEvent = !isNewAction && ruleState.cancelledEvents.remove(eventId);
+    if (!isNewAction && !isResumedEvent) {
       log.debug("Event {} is already in processing.", eventId);
       return ScheduleResult.RETRY;
     }
@@ -182,19 +184,26 @@ public class HmsSyncScheduler extends ActionSchedulerService {
     if (!isIncludedOperation(event, ruleState)) {
       log.debug("Event with id {} is not included for rule {}, skipping",
           eventId, ruleId(actionInfo));
+      // the event could be added to the retry events on its cancellation
+      ruleState.retryEvents.remove(eventId);
       onActionFinished(cmdletInfo, actionInfo);
       return ScheduleResult.SKIP;
     }
 
-    if (isLocked(event, ruleState)) {
+    if (!isResumedEvent && isLocked(event, ruleState)) {
       log.debug("Entity {} is locked or has locked parent objects. Retrying later.", event.getFullName());
       ruleState.eventsInProcessing.remove(eventId);
       ruleState.addRetryState(event);
       return ScheduleResult.RETRY;
     }
 
-    ruleState.putEntityLock(event);
-    ruleState.clearRetryState(event);
+    if (isResumedEvent) {
+      // the entity locks are already held by the event
+      ruleState.retryEvents.remove(eventId);
+    } else {
+      ruleState.putEntityLock(event);
+      ruleState.clearRetryState(event);
+    }
 
     actionInfo.getArgs().put(HmsSyncAction.ENTITY_NAME, event.getFullName());
     Optional.ofNullable(event.rawRelatedResources())
@@ -240,6 +249,34 @@ public class HmsSyncScheduler extends ActionSchedulerService {
       // during the execution of the current method.
       removeLock(ruleState, actionInfo);
     }
+  }
+
+  /**
+   * Keeps the event of the cancelled action unhandled, so that it's handled when the rule resubmits
+   * it.
+   */
+  @Override
+  public void onActionCancelled(CmdletInfo cmdletInfo, ActionInfo actionInfo) {
+    RuleState ruleState = ruleStateMap.get(ruleId(actionInfo));
+    if (ruleState == null) {
+      // none of the rule events has been scheduled since the start
+      return;
+    }
+
+    long eventId = eventId(actionInfo);
+    log.debug("Action of event {} has been cancelled", eventId);
+
+    // entity name is set only to the scheduled actions
+    boolean isScheduled = getEntityName(actionInfo).isPresent();
+    ruleState.cancelEvent(eventId, isScheduled);
+  }
+
+  /**
+   * The event of the interrupted action isn't marked as handled, unlike the failed one.
+   */
+  @Override
+  public void onActionInterrupted(CmdletInfo cmdletInfo, ActionInfo actionInfo) {
+    onActionCancelled(cmdletInfo, actionInfo);
   }
 
   private boolean isIncludedOperation(HiveNotificationEvent event, RuleState ruleState) {
@@ -344,6 +381,9 @@ public class HmsSyncScheduler extends ActionSchedulerService {
   void flushRuleProgress() {
     Map<Long, Long> ruleProgressSnapshot = ruleStateMap.entrySet()
         .stream()
+        // don't overwrite the progress stored before the restart
+        // until the first event of the rule is handled
+        .filter(entry -> entry.getValue().hasProgress())
         .collect(Collectors.toMap(
             Map.Entry::getKey,
             entry -> entry.getValue().eventIdWatermark.get())
@@ -390,11 +430,16 @@ public class HmsSyncScheduler extends ActionSchedulerService {
 
   @Data
   static class RuleState {
+    private static final long NO_PROGRESS = Long.MIN_VALUE;
+
     private final NavigableSet<Long> eventsInProcessing = new ConcurrentSkipListSet<>();
+    // cancelled events in processing: they keep holding the watermark and the entity locks, so that
+    // later events of the same entities wait for them
+    private final Set<Long> cancelledEvents = ConcurrentHashMap.newKeySet();
     private final NavigableSet<Long> handledEvents = new ConcurrentSkipListSet<>();
     private final Trie<String, Boolean> entityLocks = Trie.synchronize(new DefaultTrie<>());
     // the max id of the handled event for which all prior events have also been handled
-    private final AtomicLong eventIdWatermark = new AtomicLong(Long.MIN_VALUE);
+    private final AtomicLong eventIdWatermark = new AtomicLong(NO_PROGRESS);
 
     // retry events state
     private final NavigableSet<Long> retryEvents = new ConcurrentSkipListSet<>();
@@ -404,6 +449,23 @@ public class HmsSyncScheduler extends ActionSchedulerService {
 
     RuleState(Set<HiveOperation> includedOperations) {
       this.includedOperations = includedOperations;
+    }
+
+    boolean hasProgress() {
+      return eventIdWatermark.get() != NO_PROGRESS;
+    }
+
+    void cancelEvent(long eventId, boolean isScheduled) {
+      if (eventsInProcessing.contains(eventId)) {
+        // an unscheduled action of an event in processing resubmits the cancelled event, which
+        // still holds the watermark and the locks
+        if (isScheduled) {
+          cancelledEvents.add(eventId);
+        }
+      } else if (eventId > eventIdWatermark.get() && !handledEvents.contains(eventId)) {
+        // the entity isn't locked by the event yet, so it's enough to hold the watermark
+        retryEvents.add(eventId);
+      }
     }
 
     void putEntityLock(HiveNotificationEvent event) {

@@ -81,26 +81,48 @@ public class RuleInfoRepo {
     }
   }
 
-  public void delete() throws IOException {
+  /**
+   * Stops the rule before its deletion from the metastore.
+   */
+  public void markDeleted() throws IOException {
     lockWrite();
     try {
       changeRuleState(RuleState.DELETED);
-      try {
-        ruleDao.delete(ruleInfo.getId());
-      } catch (Exception exception) {
-        throw new IOException(exception);
-      }
     } finally {
       unlockWrite();
     }
   }
 
+  public void delete() throws IOException {
+    try {
+      ruleDao.delete(ruleInfo.getId());
+    } catch (Exception exception) {
+      throw new IOException(exception);
+    }
+  }
+
+  /**
+   * Activates the rule and creates its executor. If it fails, the rule returns to the previous
+   * state, so that it can be activated again.
+   */
   public RuleExecutor activate(RuleManager ruleManager)
       throws IOException {
     lockWrite();
+    RuleState previousState = ruleInfo.getState();
     try {
-      changeRuleState(RuleState.ACTIVE);
-      return doLaunchExecutor(ruleManager);
+      changeRuleState(RuleState.ACTIVE, false);
+      RuleExecutor newExecutor = doLaunchExecutor(ruleManager);
+      // the executor isn't created if the rule is already running
+      if (newExecutor != null) {
+        metaStore.updateRuleState(ruleInfo.getId(), RuleState.ACTIVE);
+      }
+      return newExecutor;
+    } catch (Exception exception) {
+      if (ruleInfo.getState() != previousState) {
+        ruleInfo.setState(previousState);
+        markWorkExit();
+      }
+      throw exception;
     } finally {
       unlockWrite();
     }
@@ -209,21 +231,23 @@ public class RuleInfoRepo {
           }
 
           if (oldState == RuleState.ACTIVE) {
-            ruleInfo.setState(newState);
-            markWorkExit();
+            // stored first, so the change can be retried if it fails
             if (updateDb && metaStore != null) {
               metaStore.updateRuleState(ruleInfo.getId(), newState);
             }
+            ruleInfo.setState(newState);
+            markWorkExit();
             return;
           }
           break;
 
         case DELETED:
-          ruleInfo.setState(newState);
-          markWorkExit();
+          // stored first, so the change can be retried if it fails
           if (updateDb && metaStore != null) {
             metaStore.updateRuleState(ruleInfo.getId(), newState);
           }
+          ruleInfo.setState(newState);
+          markWorkExit();
           return;
 
         case FINISHED:

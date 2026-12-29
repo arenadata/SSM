@@ -26,6 +26,14 @@ public interface HivePartitionDao {
 
   List<HivePartitionInfo> getByTable(String dbName, String tableName);
 
+  /**
+   * Returns partitions of the database tables, which are located outside the table directories.
+   *
+   * @param tableNames names of the tables in any of the databases, all the tables if empty
+   */
+  List<HivePartitionInfo> getLocatedOutsideTables(
+      Collection<String> dbNames, Collection<String> tableNames);
+
   void upsert(Collection<HivePartitionInfo> partitions);
 
   void delete(String dbName, String tableName, Collection<String> partitionNames);

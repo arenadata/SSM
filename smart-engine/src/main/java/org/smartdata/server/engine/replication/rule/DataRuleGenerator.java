@@ -23,6 +23,7 @@ import org.smartdata.hdfs.action.CopyPreservedAttributesSupport;
 import org.smartdata.model.FileDiffType;
 import org.smartdata.model.PreserveAttribute;
 import org.smartdata.model.replication.DataReplicationSettings;
+import org.smartdata.model.replication.ReplicationRuleType;
 import org.smartdata.server.engine.replication.rule.dsl.RuleAction;
 import org.smartdata.server.engine.replication.rule.dsl.RuleObjectType;
 import org.smartdata.server.engine.replication.rule.dsl.SsmRule;
@@ -99,7 +100,7 @@ public class DataRuleGenerator implements RuleGenerator<DataRuleGenerationReques
         .action(buildAction(request, PathUtil.getBaseDir(rootDirectory),
             Optional.of(renderEvents(events))))
         .build();
-    return Optional.of(new GeneratedRule(ReplicationRuleType.DATA, root, rule));
+    return Optional.of(new GeneratedRule(ReplicationRuleType.DATA, rootDirectory, rule));
   }
 
   private static Set<FileDiffType> rootDirectoryEvents(Set<FileDiffType> events) {

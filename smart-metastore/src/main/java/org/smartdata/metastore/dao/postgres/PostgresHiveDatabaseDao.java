@@ -29,13 +29,18 @@ import javax.sql.DataSource;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 import static org.smartdata.hive.catalog.HiveCatalogDao.DATABASES_TABLE_NAME;
 import static org.smartdata.metastore.queries.MetastoreQuery.selectAll;
 import static org.smartdata.metastore.queries.expression.MetastoreQueryDsl.equal;
+import static org.smartdata.metastore.queries.expression.MetastoreQueryDsl.in;
 import static org.smartdata.metastore.queries.expression.MetastoreQueryDsl.likeCaseInsensitive;
 import static org.smartdata.utils.PathUtil.addPathSeparator;
 
@@ -61,6 +66,18 @@ public class PostgresHiveDatabaseDao
         .from(tableName)
         .where(equal(NAME_FIELD, name));
     return executeSingle(query);
+  }
+
+  @Override
+  public List<HiveDatabaseInfo> getByNames(Collection<String> names) {
+    // the empty list of names isn't a filter
+    if (names.isEmpty()) {
+      return Collections.emptyList();
+    }
+    MetastoreQuery query = selectAll()
+        .from(tableName)
+        .where(in(NAME_FIELD, new ArrayList<>(names)));
+    return executeQuery(query);
   }
 
   @Override

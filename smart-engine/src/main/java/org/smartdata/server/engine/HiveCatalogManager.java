@@ -19,6 +19,7 @@ package org.smartdata.server.engine;
 
 import lombok.extern.slf4j.Slf4j;
 import org.smartdata.exception.NotFoundException;
+import org.smartdata.hive.catalog.HiveCatalogStateDao;
 import org.smartdata.hive.catalog.HiveDatabaseInfo;
 import org.smartdata.hive.catalog.HiveDatabaseSearchRequest;
 import org.smartdata.hive.catalog.HiveTableInfo;
@@ -47,20 +48,29 @@ import static org.smartdata.metastore.utils.MetaStoreUtils.logAndBuildMetastoreE
 public class HiveCatalogManager {
   private final HiveDatabaseDao databaseDao;
   private final HiveTableDao tableDao;
+  private final HiveCatalogStateDao catalogStateDao;
   private final Searchable<HiveDatabaseSearchRequest, HiveDatabaseInfo, HiveDatabaseSortField>
       databasesSearchService;
   private final Searchable<HiveTableSearchRequest, HiveTableInfo, HiveTableSortField>
       tablesSearchService;
 
   public HiveCatalogManager(MetaStore metaStore) {
-    this(metaStore.hiveDatabaseDao(), metaStore.hiveTableDao());
-  }
-
-  public HiveCatalogManager(HiveDatabaseDao databaseDao, HiveTableDao tableDao) {
-    this.databaseDao = databaseDao;
-    this.tableDao = tableDao;
+    this.databaseDao = metaStore.hiveDatabaseDao();
+    this.tableDao = metaStore.hiveTableDao();
+    this.catalogStateDao = metaStore.hiveCatalogStateDao();
     this.databasesSearchService = new SearchableService<>(databaseDao, "Hive databases");
     this.tablesSearchService = new SearchableService<>(tableDao, "Hive tables");
+  }
+
+  /**
+   * @return true, if the databases and tables of the source Hive are already fetched
+   */
+  public boolean isInitialized() throws IOException {
+    try {
+      return catalogStateDao.isInitialized();
+    } catch (Exception exception) {
+      throw logAndBuildMetastoreException(log, "Error fetching Hive catalog state", exception);
+    }
   }
 
   public SearchResult<HiveDatabaseInfo> searchDatabases(

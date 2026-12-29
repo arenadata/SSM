@@ -21,6 +21,7 @@ import org.junit.Test;
 import org.smartdata.model.ClusterInfo;
 import org.smartdata.model.HiveOperation;
 import org.smartdata.model.replication.MetadataReplicationSettings;
+import org.smartdata.model.replication.ReplicationRuleType;
 import org.smartdata.model.replication.ReplicationSchedule;
 import org.smartdata.model.replication.ReplicationScheduleType;
 import org.smartdata.model.replication.ReplicationSource;

@@ -77,6 +77,23 @@ public interface ActionScheduler {
   void onActionFinished(CmdletInfo cmdletInfo, ActionInfo actionInfo);
 
   /**
+   * Called when the unfinished action is dropped with its cmdlet: the cmdlet is disabled
+   * or deleted directly or with its rule. The action can be not scheduled, scheduled or running.
+   * The scheduler should release the resources of the action, so its object can be resubmitted.
+   */
+  default void onActionCancelled(CmdletInfo cmdletInfo, ActionInfo actionInfo) {
+  }
+
+  /**
+   * Called instead of {@link #onActionFinished}, when SSM stops the scheduled action.
+   * The action can still be running, if its status won't be reported (its cmdlet is deleted).
+   * Handled as finished by default to release the resources of the action.
+   */
+  default void onActionInterrupted(CmdletInfo cmdletInfo, ActionInfo actionInfo) {
+    onActionFinished(cmdletInfo, actionInfo);
+  }
+
+  /**
    * Speculate whether timeout action is finished.
    */
   boolean isSuccessfulBySpeculation(ActionInfo actionInfo);

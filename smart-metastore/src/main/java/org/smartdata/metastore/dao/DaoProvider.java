@@ -49,6 +49,8 @@ public interface DaoProvider {
 
   ReplicationPolicyDao replicationPolicyDao();
 
+  ReplicationPolicyRuleDao replicationPolicyRuleDao();
+
   SystemInfoDao systemInfoDao();
 
   FileStateDao fileStateDao();

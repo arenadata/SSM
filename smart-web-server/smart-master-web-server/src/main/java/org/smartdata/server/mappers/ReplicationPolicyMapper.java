@@ -50,7 +50,9 @@ public interface ReplicationPolicyMapper extends SmartMapper {
   ReplicationPoliciesInfoDto toPoliciesInfoDto(ReplicationPoliciesInfo policiesInfo);
 
   @Mapping(target = "id", ignore = true)
+  @Mapping(target = "owner", ignore = true)
   @Mapping(target = "status", ignore = true)
+  @Mapping(target = "lastRuleError", ignore = true)
   @Mapping(target = "createTime", ignore = true)
   @Mapping(target = "updateTime", ignore = true)
   ReplicationPolicyInfo toPolicyInfo(ReplicationPolicyRequestDto policyRequest);

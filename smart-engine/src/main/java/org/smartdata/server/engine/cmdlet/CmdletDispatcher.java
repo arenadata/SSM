@@ -381,8 +381,9 @@ public class CmdletDispatcher implements ClusterNodeMetricsProvider {
       if (metrics != null) {
         metrics.incCmdletsInExecution();
       }
-      updateCmdActionStatus(cmdlet, nodeId);
+      // before the status update, so that the dispatched cmdlet can be stopped
       dispatchedToExecutorType.put(cmdlet.getCmdletId(), selectedExecutor.getExecutorType());
+      updateCmdActionStatus(cmdlet, nodeId);
 
       if (logDispatchResult) {
         LOG.info("Dispatching cmdlet->[{}] to executor: {}", cmdlet.getCmdletId(), nodeId);

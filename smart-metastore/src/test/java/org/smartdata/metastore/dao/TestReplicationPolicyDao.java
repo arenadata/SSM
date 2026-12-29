@@ -107,6 +107,27 @@ public class TestReplicationPolicyDao extends TestDaoBase {
   }
 
   @Test
+  public void testUpdateLastRuleError() {
+    ReplicationPolicyInfo policy = policy("sales", clusterId, "db1").owner("hdfs").build();
+    long id = policyDao.insert(policy);
+    ReplicationPolicyInfo policyWithError = policy.toBuilder()
+        .id(id)
+        .lastRuleError("error")
+        .build();
+
+    policyDao.updateLastRuleError(id, "error");
+    assertEquals(Optional.of(policyWithError), policyDao.getById(id));
+    assertEquals(Optional.of(policyWithError), policyDao.getByIdForUpdate(id));
+
+    // the error isn't changed along with the settings
+    policyDao.updateSettings(policy.toBuilder().id(id).build(), NOT_COMPLETED_STATUSES);
+    assertEquals(Optional.of(policyWithError), policyDao.getById(id));
+
+    policyDao.updateLastRuleError(id, null);
+    assertEquals(Optional.of(policy.toBuilder().id(id).build()), policyDao.getById(id));
+  }
+
+  @Test
   public void testInsertWithDuplicateName() {
     policyDao.insert(policy("sales", clusterId, "db1").build());
 

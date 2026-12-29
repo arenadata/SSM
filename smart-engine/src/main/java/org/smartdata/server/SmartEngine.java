@@ -35,6 +35,7 @@ import org.smartdata.server.engine.ServerContext;
 import org.smartdata.server.engine.StatesManager;
 import org.smartdata.server.engine.audit.AuditService;
 import org.smartdata.server.engine.replication.ReplicationPolicyManager;
+import org.smartdata.server.engine.replication.ReplicationPolicyRuleSynchronizer;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -95,8 +96,13 @@ public class SmartEngine extends AbstractService {
     hiveCatalogManager = new HiveCatalogManager(serverContext.getMetaStore());
     clusterManager = new ClusterManager(
         serverContext.getMetaStore(), auditService, smartPrincipalManager);
-    replicationPolicyManager = new ReplicationPolicyManager(serverContext.getMetaStore(),
-        clusterManager, hiveCatalogManager, auditService, smartPrincipalManager);
+    ReplicationPolicyRuleSynchronizer policyRuleSynchronizer =
+        new ReplicationPolicyRuleSynchronizer(serverContext, ruleManager, smartPrincipalManager);
+    // should be started after the rule manager
+    services.add(policyRuleSynchronizer);
+    replicationPolicyManager = new ReplicationPolicyManager(serverContext,
+        clusterManager, hiveCatalogManager, ruleManager, policyRuleSynchronizer,
+        auditService, smartPrincipalManager);
     clusterManager.addListener(replicationPolicyManager);
     maybeEnableHiveEventsFetcher();
 

@@ -444,6 +444,25 @@ public class CopyScheduler extends ActionSchedulerService {
     }
   }
 
+  /**
+   * Unlocks the file, its diff stays pending and can be submitted again.
+   */
+  @Override
+  public void onActionCancelled(CmdletInfo cmdletInfo, ActionInfo actionInfo) {
+    String path = actionInfo.getArgs().get(HdfsAction.FILE_PATH);
+    LOG.debug("Sync action {} of file {} is cancelled", actionInfo.getActionId(), path);
+    actionDiffMap.remove(actionInfo.getActionId());
+    fileLocks.remove(path);
+  }
+
+  /**
+   * The interrupted action isn't counted as a failed attempt to apply the diff.
+   */
+  @Override
+  public void onActionInterrupted(CmdletInfo cmdletInfo, ActionInfo actionInfo) {
+    onActionCancelled(cmdletInfo, actionInfo);
+  }
+
   private void fileDiffTerminated(FileDiff fileDiff) {
     // Remove the fileDiff from the chain. The diff is not necessarily the chain
     // head anymore, e.g. it could be pulled out of the chain by a delete merge

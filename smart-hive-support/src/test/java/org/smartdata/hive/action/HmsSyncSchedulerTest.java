@@ -485,6 +485,170 @@ public class HmsSyncSchedulerTest {
     assertEquals(SUCCESS, scheduleResult3);
   }
 
+  @Test
+  public void testScheduleCancelledEventAgain() {
+    eventDao.insert(ssmEvent(newCreateDbEvent(1L, "hive.db", "/location")));
+
+    scheduler.onActionCancelled(cmdletInfo(), scheduleSuccessfully(1L));
+
+    ActionInfo resumedAction = scheduleSuccessfully(1L);
+    scheduler.onActionFinished(cmdletInfo(), resumedAction);
+    assertProgress(1L);
+  }
+
+  @Test
+  public void testCancelledEventHoldsProgress() {
+    eventDao.insert(
+        ssmEvent(newCreateDbEvent(1L, "hive.db1", "/location/1")),
+        ssmEvent(newCreateDbEvent(2L, "hive.db2", "/location/2")),
+        ssmEvent(newCreateDbEvent(3L, "hive.db3", "/location/3"))
+    );
+
+    ActionInfo firstAction = scheduleSuccessfully(1L);
+    ActionInfo cancelledAction = scheduleSuccessfully(2L);
+    ActionInfo lastAction = scheduleSuccessfully(3L);
+
+    scheduler.onActionFinished(cmdletInfo(), firstAction);
+    scheduler.onActionCancelled(cmdletInfo(), cancelledAction);
+    scheduler.onActionFinished(cmdletInfo(), lastAction);
+    assertProgress(1L);
+
+    scheduler.onActionFinished(cmdletInfo(), scheduleSuccessfully(2L));
+    assertProgress(3L);
+  }
+
+  @Test
+  public void testNotScheduledCancelledEventHoldsProgress() {
+    eventDao.insert(
+        ssmEvent(newCreateDbEvent(1L, "hive.db1", "/location/1")),
+        ssmEvent(newCreateDbEvent(2L, "hive.db2", "/location/2")),
+        ssmEvent(newCreateDbEvent(3L, "hive.db3", "/location/3"))
+    );
+
+    ActionInfo firstAction = scheduleSuccessfully(1L);
+    scheduler.onActionCancelled(cmdletInfo(), actionInfo(2L, RULE_ID));
+    ActionInfo lastAction = scheduleSuccessfully(3L);
+
+    scheduler.onActionFinished(cmdletInfo(), firstAction);
+    scheduler.onActionFinished(cmdletInfo(), lastAction);
+    assertProgress(1L);
+
+    scheduler.onActionFinished(cmdletInfo(), scheduleSuccessfully(2L));
+    assertProgress(3L);
+  }
+
+  @Test
+  public void testCancelledNotIncludedEventDoesntHoldProgress() {
+    eventDao.insert(
+        ssmEvent(newCreateDbEvent(11L, "hive.db1", "/location/1")),
+        ssmEvent(newAlterDbEvent(12L,
+            new EntityInfo("hive.db2", "/location/2"),
+            new EntityInfo("hive.db2", "/location/3"))),
+        ssmEvent(newCreateDbEvent(13L, "hive.db3", "/location/4"))
+    );
+    ActionInfo firstAction = actionInfo(11L, RULE_ID, Collections.singleton(CREATE), Collections.emptySet());
+    validateOnSchedule(11L, firstAction, ScheduleResult.SUCCESS);
+    scheduler.onActionCancelled(cmdletInfo(), actionInfo(12L, RULE_ID, Collections.singleton(CREATE), Collections.emptySet()));
+    scheduler.onActionFinished(cmdletInfo(), firstAction);
+
+    // the excluded event is skipped, when it's submitted again
+    validateOnSchedule(12L, actionInfo(12L, RULE_ID, Collections.singleton(CREATE), Collections.emptySet()), ScheduleResult.SKIP);
+    ActionInfo lastAction = actionInfo(13L, RULE_ID, Collections.singleton(CREATE), Collections.emptySet());
+    validateOnSchedule(13L, lastAction, ScheduleResult.SUCCESS);
+    scheduler.onActionFinished(cmdletInfo(), lastAction);
+    assertProgress(13L);
+  }
+
+  @Test
+  public void testCancelResubmittedEventBeforeScheduling() {
+    eventDao.insert(
+        ssmEvent(newCreateDbEvent(1L, "hive.db1", "/location/1")),
+        ssmEvent(newCreateDbEvent(2L, "hive.db2", "/location/2"))
+    );
+    scheduler.onActionCancelled(cmdletInfo(), scheduleSuccessfully(1L));
+    // the resubmitted action of the event is cancelled before its scheduling
+    scheduler.onActionCancelled(cmdletInfo(), actionInfo(1L, RULE_ID));
+
+    scheduler.onActionFinished(cmdletInfo(), scheduleSuccessfully(1L));
+    scheduler.onActionFinished(cmdletInfo(), scheduleSuccessfully(2L));
+    assertProgress(2L);
+  }
+
+  @Test
+  public void testKeepEntityEventsOrderAfterCancellation() {
+    eventDao.insert(
+        ssmEvent(newCreateTableEvent(1L, "hive.db.table", TableType.EXTERNAL_TABLE, "/location/1")),
+        ssmEvent(newDropTableEvent(2L, "hive.db.table", TableType.EXTERNAL_TABLE, "/location/1")),
+        ssmEvent(newAlterDbEvent(3L,
+            new EntityInfo("hive.db", "/location/1"),
+            new EntityInfo("hive.db", "/location/2")))
+    );
+
+    ActionInfo cancelledAction = scheduleSuccessfully(1L);
+    ActionInfo retriedAction = actionInfo(2L, RULE_ID);
+    validateOnSchedule(2L, retriedAction, RETRY);
+    ActionInfo retriedParentAction = actionInfo(3L, RULE_ID);
+    validateOnSchedule(3L, retriedParentAction, RETRY);
+
+    // the running action is cancelled after the waiting ones
+    scheduler.onActionCancelled(cmdletInfo(), retriedParentAction);
+    scheduler.onActionCancelled(cmdletInfo(), retriedAction);
+    scheduler.onActionCancelled(cmdletInfo(), cancelledAction);
+
+    // later events should wait for the cancelled one, even if they are submitted before it
+    validateOnSchedule(2L, actionInfo(2L, RULE_ID), RETRY);
+    ActionInfo resumedAction = scheduleSuccessfully(1L);
+    validateOnSchedule(2L, actionInfo(2L, RULE_ID), RETRY);
+    validateOnSchedule(3L, actionInfo(3L, RULE_ID), RETRY);
+
+    scheduler.onActionFinished(cmdletInfo(), resumedAction);
+    ActionInfo secondAction = scheduleSuccessfully(2L);
+    validateOnSchedule(3L, actionInfo(3L, RULE_ID), RETRY);
+
+    scheduler.onActionFinished(cmdletInfo(), secondAction);
+    scheduler.onActionFinished(cmdletInfo(), scheduleSuccessfully(3L));
+    assertProgress(3L);
+  }
+
+  @Test
+  public void testIgnoreCancellationOfHandledEvent() {
+    eventDao.insert(
+        ssmEvent(newCreateDbEvent(1L, "hive.db1", "/location/1")),
+        ssmEvent(newCreateDbEvent(2L, "hive.db2", "/location/2"))
+    );
+    scheduler.onActionFinished(cmdletInfo(), scheduleSuccessfully(1L));
+
+    scheduler.onActionCancelled(cmdletInfo(), actionInfo(1L, RULE_ID));
+
+    validateOnSchedule(1L, actionInfo(1L, RULE_ID), SKIP);
+    scheduler.onActionFinished(cmdletInfo(), scheduleSuccessfully(2L));
+    assertProgress(2L);
+  }
+
+  @Test
+  public void testKeepStoredProgressUntilFirstEventIsHandled() {
+    eventDao.insert(ssmEvent(newCreateDbEvent(EVENT_ID, "hive.db1", "/location")));
+    // progress is stored before the restart
+    syncProgressDao.insertIfNotPresent(RULE_ID, EVENT_ID - 1);
+
+    ActionInfo actionInfo = scheduleSuccessfully(EVENT_ID);
+    assertProgress(EVENT_ID - 1);
+
+    scheduler.onActionFinished(cmdletInfo(), actionInfo);
+    assertProgress(EVENT_ID);
+  }
+
+  private ActionInfo scheduleSuccessfully(long eventId) {
+    ActionInfo actionInfo = actionInfo(eventId, RULE_ID);
+    validateOnSchedule(eventId, actionInfo, SUCCESS);
+    return actionInfo;
+  }
+
+  private void assertProgress(long expectedEventId) {
+    scheduler.flushRuleProgress();
+    assertEquals(ImmutableMap.of(RULE_ID, expectedEventId), syncProgressDao.progressMap);
+  }
+
   private void initIncludedExcludedEvents() {
     eventDao.insert(
         ssmEvent(newCreateDbEvent(1L, "hive.db1", "/location")),
@@ -572,6 +736,11 @@ public class HmsSyncSchedulerTest {
     @Override
     public void insertIfNotPresent(long ruleId, long lastHandledEventId) {
       progressMap.putIfAbsent(ruleId, lastHandledEventId);
+    }
+
+    @Override
+    public Optional<Long> getLastHandledEventId(long ruleId) {
+      return Optional.ofNullable(progressMap.get(ruleId));
     }
 
     @Override

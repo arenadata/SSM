@@ -21,6 +21,7 @@ import org.junit.Test;
 import org.smartdata.model.FileDiffType;
 import org.smartdata.model.PreserveAttribute;
 import org.smartdata.model.replication.DataReplicationSettings;
+import org.smartdata.model.replication.ReplicationRuleType;
 import org.smartdata.model.replication.ReplicationSchedule;
 import org.smartdata.model.replication.ReplicationScheduleType;
 
@@ -30,6 +31,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 import static org.smartdata.server.engine.replication.rule.RuleAssertions.assertRules;
 import static org.smartdata.server.engine.replication.rule.RuleGenerationTestData.targetCluster;
 import static org.smartdata.server.engine.replication.rule.RuleGenerationTestData.timePoint;
@@ -64,12 +66,13 @@ public class TestDataRuleGenerator {
         "file: path matches \"/warehouse/db1.db\" "
             + "| sync -dest hdfs://ns2/warehouse/ -preserve owner,group,permissions "
             + "-include DELETE,RENAME,METADATA");
-    assertEquals(List.of("/external/clients/", "/external/clients/",
-            "/warehouse/db1.db/", "/warehouse/db1.db/"),
+    assertEquals(List.of("/external/clients/", "/external/clients",
+            "/warehouse/db1.db/", "/warehouse/db1.db"),
         result.getRules().stream()
             .map(GeneratedRule::getSource)
             .collect(Collectors.toList()));
-    assertEquals(ReplicationRuleType.DATA, result.getRules().get(0).getType());
+    assertTrue(result.getRules().stream()
+        .allMatch(rule -> rule.getType() == ReplicationRuleType.DATA));
   }
 
   @Test

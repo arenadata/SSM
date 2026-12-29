@@ -27,9 +27,12 @@ import java.util.Collections;
 import java.util.List;
 import java.util.stream.Collectors;
 
+import static java.util.Collections.emptyList;
+import static java.util.Collections.singletonList;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.smartdata.metastore.dao.HiveCatalogTestData.partition;
+import static org.smartdata.metastore.dao.HiveCatalogTestData.table;
 
 public class TestHivePartitionDao extends TestDaoBase {
   private HivePartitionDao partitionDao;
@@ -157,6 +160,42 @@ public class TestHivePartitionDao extends TestDaoBase {
         locations(partitionDao.getByTable("db1", "sales")));
     assertEquals(Collections.singletonList(oldLocation + "us/"),
         locations(partitionDao.getByTable("db1", "clients")));
+  }
+
+  @Test
+  public void testGetLocatedOutsideTables() {
+    HiveTableDao tableDao = daoProvider.hiveTableDao();
+    tableDao.upsert(table("db1", "sales").build());
+    tableDao.upsert(table("db1", "clients").build());
+    tableDao.upsert(table("db2", "sales").build());
+
+    HivePartitionInfo archivePartition = partition("db1", "sales", "year=2024")
+        .location("hdfs://ns1/archive/2024/")
+        .build();
+    // the same prefix, but outside the table location
+    HivePartitionInfo neighbourPartition = partition("db1", "sales", "year=2023")
+        .location("hdfs://ns1/warehouse/db1.db/sales_backup/")
+        .build();
+    partitionDao.upsert(Arrays.asList(
+        archivePartition,
+        neighbourPartition,
+        partition("db1", "sales", "year=2025").build(),
+        partition("db1", "clients", "country=us").build(),
+        partition("db2", "sales", "year=2024").location("hdfs://ns1/archive/db2/").build()));
+
+    HivePartitionInfo db2Partition = partitionDao.getByTable("db2", "sales").get(0);
+    assertEquals(Arrays.asList(neighbourPartition, archivePartition),
+        partitionDao.getLocatedOutsideTables(singletonList("db1"), emptyList()));
+    assertEquals(Arrays.asList(neighbourPartition, archivePartition, db2Partition),
+        partitionDao.getLocatedOutsideTables(Arrays.asList("db1", "db2"), emptyList()));
+    // the table names are applied to all the databases
+    assertEquals(Arrays.asList(neighbourPartition, archivePartition, db2Partition),
+        partitionDao.getLocatedOutsideTables(Arrays.asList("db1", "db2"), singletonList("sales")));
+    assertTrue(partitionDao.getLocatedOutsideTables(singletonList("db1"), singletonList("clients"))
+        .isEmpty());
+    assertTrue(partitionDao.getLocatedOutsideTables(singletonList("unknown"), emptyList())
+        .isEmpty());
+    assertTrue(partitionDao.getLocatedOutsideTables(emptyList(), emptyList()).isEmpty());
   }
 
   private static List<String> locations(List<HivePartitionInfo> partitions) {

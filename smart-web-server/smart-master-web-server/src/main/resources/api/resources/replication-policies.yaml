@@ -53,7 +53,9 @@ post:
           schema:
             $ref: '../schemas/replication/ReplicationPolicy.yaml'
     '400':
-      description: Data is filled incorrectly or policy with the same name already exists
+      description: |
+        Data is filled incorrectly, policy with the same name already exists
+        or source Hive databases and tables aren't fetched yet
       content:
         application/json:
           schema:

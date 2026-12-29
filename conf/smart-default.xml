@@ -151,6 +151,14 @@
   </property>
 
   <property>
+    <name>smart.replication.policy.rules.sync.interval.ms</name>
+    <value>60000</value>
+    <description>Interval in milliseconds between the checks that the states of the rules generated
+      for the replication policies correspond to the policy statuses
+    </description>
+  </property>
+
+  <property>
     <name>smart.cmdlet.executors</name>
     <value>10</value>
     <description>Max number of cmdlets that can be executed in parallel</description>

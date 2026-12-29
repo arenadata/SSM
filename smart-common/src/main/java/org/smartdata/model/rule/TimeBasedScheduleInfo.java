@@ -19,8 +19,9 @@ package org.smartdata.model.rule;
 
 public class TimeBasedScheduleInfo {
   public static final long FOR_EVER = Long.MAX_VALUE;
-  // If "at now" is used, start time is set to -1 in the parsing.
-  // And it will be reset in trigger time.
+  /** Start and end time of the "at now" schedule, replaced by the time of its triggering. */
+  private static final long NOW = -1L;
+
   private long startTime;
   private long endTime;
   private long[] every;
@@ -79,6 +80,16 @@ public class TimeBasedScheduleInfo {
 
   public boolean isOneShot() {
     return startTime == endTime && every[0] == 0;
+  }
+
+  /**
+   * Schedules the single run to now if its time has already passed, otherwise it would be skipped.
+   */
+  public void resetOverdueOneShot(long now) {
+    if (isOneShot() && endTime < now) {
+      startTime = NOW;
+      endTime = NOW;
+    }
   }
 
   public void setSubScheduleTime(long subScheduleTime) {
