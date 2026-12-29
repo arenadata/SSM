@@ -27,6 +27,7 @@ import org.smartdata.security.AnonymousDefaultPrincipalProvider;
 import org.smartdata.security.SmartPrincipalManager;
 import org.smartdata.security.ThreadScopeSmartPrincipalManager;
 import org.smartdata.server.engine.ClusterManager;
+import org.smartdata.server.engine.CmdletManager;
 import org.smartdata.server.engine.HiveCatalogManager;
 import org.smartdata.server.engine.RuleManager;
 import org.smartdata.server.engine.ServerContext;
@@ -37,6 +38,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 
 import static org.apache.hadoop.fs.CommonConfigurationKeysPublic.FS_DEFAULT_NAME_KEY;
+import static org.mockito.Mockito.mock;
 import static org.smartdata.metastore.dao.ReplicationTestData.CREATE_TIME;
 import static org.smartdata.metastore.dao.ReplicationTestData.cluster;
 
@@ -48,6 +50,7 @@ public abstract class ReplicationPolicyTestBase extends TestDaoBase {
   protected AuditService auditService;
   protected SmartPrincipalManager principalManager;
   protected ClusterManager clusterManager;
+  protected CmdletManager cmdletManager;
   protected RuleManager ruleManager;
   protected ReplicationPolicyRuleSynchronizer ruleSynchronizer;
   protected ReplicationPolicyManager policyManager;
@@ -64,6 +67,7 @@ public abstract class ReplicationPolicyTestBase extends TestDaoBase {
         new AnonymousDefaultPrincipalProvider());
     clusterManager = new ClusterManager(daoProvider.clusterDao(), auditService, principalManager,
         Clock.fixed(CREATE_TIME, ZoneOffset.UTC));
+    cmdletManager = mock(CmdletManager.class);
     startRuleManager();
 
     policyManager = managerAt(CREATE_TIME);
@@ -88,7 +92,8 @@ public abstract class ReplicationPolicyTestBase extends TestDaoBase {
    * Creates the rule manager, which loads the rules from the metastore, as after the SSM restart.
    */
   protected void startRuleManager() throws Exception {
-    ruleManager = new RuleManager(context, null, null, auditService, principalManager);
+    ruleManager = new RuleManager(
+        context, null, cmdletManager, auditService, principalManager);
     ruleManager.init();
     ruleManager.start();
     ruleSynchronizer = new ReplicationPolicyRuleSynchronizer(

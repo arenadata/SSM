@@ -102,6 +102,20 @@ public class TestReplicationRootsResolver {
   }
 
   @Test
+  public void testDontResolveDefaultDatabaseLocation() throws Exception {
+    catalog.database("default", "hdfs://ns1/warehouse/")
+        .table("default", "events", "hdfs://ns1/warehouse/events/")
+        .partition("default", "events", "year=2024", "hdfs://ns1/archive/events/2024/");
+
+    // the location contains the other databases
+    assertEquals(List.of("/archive/events/2024/", "/warehouse/events/"),
+        resolve(databases("default")));
+    assertEquals(
+        List.of("/archive/events/2024/", "/warehouse/db2.db/", "/warehouse/events/"),
+        resolve(databases("default", "db2")));
+  }
+
+  @Test
   public void testResolveUnknownDatabase() throws Exception {
     assertEquals(List.of(), resolve(databases("unknown")));
   }

@@ -35,10 +35,17 @@ public class ExecutorScheduler {
     service = Executors.newScheduledThreadPool(numThreads);
   }
 
-  public void addPeriodicityTask(RuleExecutor re) {
+  /**
+   * @param runOverdue whether the single run is executed immediately if its time has already
+   *     passed, otherwise it's skipped
+   */
+  public void addPeriodicityTask(RuleExecutor re, boolean runOverdue) {
     TimeBasedScheduleInfo si = re.getTranslateResult().getScheduleInfo();
     long now = System.currentTimeMillis();
     si.setSubScheduleTime(now);
+    if (runOverdue) {
+      si.resetOverdueOneShot(now);
+    }
     if (si.getStartTime() == -1L && si.getEndTime() == -1L) {
       si.setStartTime(now);
       si.setEndTime(now);

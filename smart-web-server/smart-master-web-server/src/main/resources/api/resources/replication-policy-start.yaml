@@ -4,7 +4,9 @@ post:
   summary: Start or resume replication policy
   description: |
     Launches the created or resumes the paused policy. Source directories of the policy shouldn't
-    overlap with the ones, which are already replicated by another active policy or rule
+    overlap with the ones, which are already replicated by another active policy or rule.
+    The single run is executed immediately if its time has already passed. The policy can't be
+    started after the end of its periodic schedule
   operationId: startReplicationPolicy
   parameters:
     - $ref: '../parameters/common/id.yaml'

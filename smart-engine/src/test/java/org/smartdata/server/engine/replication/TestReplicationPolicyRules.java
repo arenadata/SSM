@@ -30,10 +30,13 @@ import org.smartdata.model.replication.MetadataReplicationSettings;
 import org.smartdata.model.replication.ReplicationPolicyInfo;
 import org.smartdata.model.replication.ReplicationPolicyRule;
 import org.smartdata.model.replication.ReplicationRuleType;
+import org.smartdata.model.replication.ReplicationSchedule;
+import org.smartdata.model.replication.ReplicationScheduleType;
 import org.smartdata.model.replication.ReplicationSource;
 import org.smartdata.model.replication.SourceTable;
 import org.smartdata.security.SmartPrincipal;
 
+import java.io.IOException;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Collections;
@@ -46,6 +49,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
@@ -53,6 +57,11 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.smartdata.metastore.dao.ReplicationTestData.CREATE_TIME;
 import static org.smartdata.metastore.dao.ReplicationTestData.policy;
 import static org.smartdata.model.replication.ReplicationPolicyStatus.ACTIVE;
 import static org.smartdata.model.replication.ReplicationPolicyStatus.COMPLETED;
@@ -419,6 +428,83 @@ public class TestReplicationPolicyRules extends ReplicationPolicyTestBase {
   }
 
   @Test
+  public void testRetryFailedDeletionOfRuleCmdlets() throws Exception {
+    long policyId = createPolicy("sales", "db1");
+    policyManager.startPolicy(policyId);
+    long ruleId = getRule(policyId, METADATA, "db1").getId();
+    doThrow(new IOException("Metastore is unavailable")).doNothing()
+        .when(cmdletManager).deleteCmdletByRule(ruleId);
+
+    policyManager.completePolicy(policyId);
+    assertNotNull(policyManager.getPolicy(policyId).getLastRuleError());
+
+    restart();
+    ruleSynchronizer.synchronize(policyId);
+    assertNull(policyManager.getPolicy(policyId).getLastRuleError());
+    verify(cmdletManager, times(2)).deleteCmdletByRule(ruleId);
+    assertNoRules(policyId);
+  }
+
+  @Test
+  public void testExecuteOverdueSingleRun() throws Exception {
+    long policyId = createOverdueSingleRunPolicy();
+
+    policyManager.startPolicy(policyId);
+
+    assertFinishedAfterChecks(getRule(policyId, METADATA, "db1").getId(), 1);
+  }
+
+  @Test
+  public void testExecuteOverdueSingleRunAfterRestart() throws Exception {
+    long ruleId = getRule(createOverdueSingleRunPolicy(), METADATA, "db1").getId();
+    // SSM is stopped before the launched rule is executed
+    daoProvider.ruleDao().update(ruleId, RuleState.ACTIVE.getValue());
+
+    restart();
+
+    assertFinishedAfterChecks(ruleId, 1);
+  }
+
+  @Test
+  public void testSkipOverdueSingleRunOfUserRule() throws Exception {
+    long ruleId = ruleManager.submitRule(
+        "file: at \"2020-01-01 00:00:00\" | path matches \"/dir/*\" | read", RuleState.ACTIVE);
+
+    assertFinishedAfterChecks(ruleId, 0);
+  }
+
+  @Test
+  public void testDontLaunchPolicyAfterEndOfSchedule() throws Exception {
+    long policyId = createMetadataPolicy(ReplicationSchedule.builder()
+        .type(ReplicationScheduleType.EVERY)
+        .intervalSeconds(60L)
+        .endTime(CREATE_TIME)
+        .build());
+
+    assertLaunchFails(policyId);
+  }
+
+  @Test
+  public void testKeepFinishedRulesOnPause() throws Exception {
+    long policyId = createPolicy("sales", "db1");
+    policyManager.startPolicy(policyId);
+    long finishedRuleId = getRule(policyId, METADATA, "db1").getId();
+    long runningRuleId = getRule(policyId, DATA, "/warehouse/db1/").getId();
+    ruleManager.updateRuleInfo(finishedRuleId, RuleState.FINISHED, 1L, 1L, 1);
+
+    policyManager.pausePolicy(policyId);
+
+    // the finished rule can't submit its cmdlets again
+    verify(cmdletManager, never()).deletePendingRuleCmdlets(finishedRuleId);
+    verify(cmdletManager).deletePendingRuleCmdlets(runningRuleId);
+
+    policyManager.startPolicy(policyId);
+    assertEquals(RuleState.FINISHED, getRule(policyId, METADATA, "db1").getState());
+    assertEquals(finishedRuleId, getRule(policyId, METADATA, "db1").getId());
+    assertEquals(RuleState.ACTIVE, getRule(policyId, DATA, "/warehouse/db1/").getState());
+  }
+
+  @Test
   public void testGetRulesOfCompletedPolicy() throws Exception {
     long completedPolicyId = createPolicy("sales", "db1");
     long policyId = createPolicy("other", "db1");
@@ -436,6 +522,28 @@ public class TestReplicationPolicyRules extends ReplicationPolicyTestBase {
 
   private long createPolicy(String name, String dbName) throws Exception {
     return policyManager.createPolicy(policy(name, clusterId, dbName).build()).getId();
+  }
+
+  private long createOverdueSingleRunPolicy() throws Exception {
+    return createMetadataPolicy(ReplicationSchedule.builder()
+        .type(ReplicationScheduleType.AT)
+        .startTime(CREATE_TIME)
+        .build());
+  }
+
+  /**
+   * The skipped rule is finished without checks.
+   */
+  private void assertFinishedAfterChecks(long ruleId, long expectedChecks) throws Exception {
+    await().until(() -> ruleManager.getRuleInfo(ruleId).getState() == RuleState.FINISHED);
+    assertEquals(expectedChecks, ruleManager.getRuleInfo(ruleId).getNumChecked());
+  }
+
+  private long createMetadataPolicy(ReplicationSchedule schedule) throws Exception {
+    return policyManager.createPolicy(policy("sales", clusterId, "db1")
+        .dataReplication(DataReplicationSettings.builder().enabled(false).build())
+        .schedule(schedule)
+        .build()).getId();
   }
 
   private void assertLaunchFails(long policyId) throws Exception {

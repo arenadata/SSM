@@ -72,7 +72,7 @@ public class ReplicationRootsResolver {
 
   private List<String> getLocations(SourceTableSelection selection) throws IOException {
     List<String> locations = new ArrayList<>();
-    catalog.getDatabases(selection.getWholeDatabases())
+    catalog.getDatabases(selection.getDatabasesWithLocations())
         .forEach(database -> locations.add(database.getLocation()));
     getSelected(selection, catalog::getTables, HiveTableInfo::getDbName, HiveTableInfo::getName)
         .forEach(table -> locations.add(table.getLocation()));

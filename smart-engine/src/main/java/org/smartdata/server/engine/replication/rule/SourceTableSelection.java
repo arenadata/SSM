@@ -35,6 +35,8 @@ import static org.smartdata.server.engine.replication.rule.ReplicationRuleSuppor
  * regardless of the number of databases.
  */
 class SourceTableSelection {
+  private static final String DEFAULT_DATABASE_NAME = "default";
+
   private final Map<String, Set<String>> selectedTablesByDb;
   private final Pattern tableNamePattern;
 
@@ -48,12 +50,13 @@ class SourceTableSelection {
   }
 
   /**
-   * Databases replicated entirely, including their own locations.
+   * Databases replicated along with their own locations: the whole databases, except the default
+   * one. It's located in the warehouse root, which also contains the other databases.
    */
-  List<String> getWholeDatabases() {
+  List<String> getDatabasesWithLocations() {
     List<String> dbNames = new ArrayList<>();
     selectedTablesByDb.forEach((dbName, selectedTables) -> {
-      if (isWholeDatabase(selectedTables)) {
+      if (isWholeDatabase(selectedTables) && !DEFAULT_DATABASE_NAME.equals(dbName)) {
         dbNames.add(dbName);
       }
     });

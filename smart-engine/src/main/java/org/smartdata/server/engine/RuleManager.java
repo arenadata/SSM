@@ -69,7 +69,9 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 import static org.smartdata.model.WhitelistHelper.validatePathsCovered;
 import static org.smartdata.model.audit.UserActivityObject.RULE;
@@ -228,7 +230,7 @@ public class RuleManager
     RuleInfoRepo infoRepo = new RuleInfoRepo(
         ruleInfo, metaStore, serverContext.getConf(), executorPlugins);
     mapRules.put(ruleInfo.getId(), infoRepo);
-    submitRuleToScheduler(infoRepo.launchExecutor(this));
+    submitRuleToScheduler(infoRepo.launchExecutor(this), false);
 
     RulePluginManager.onNewRuleAdded(ruleInfo, translationResult);
   }
@@ -281,27 +283,28 @@ public class RuleManager
   private void doDeleteRule(long ruleId, boolean dropPendingCmdlets) throws IOException {
     RuleInfoRepo infoRepo = checkIfExists(ruleId);
     // stopped first, so it can't submit new cmdlets while the old ones are deleted
-    infoRepo.delete();
-    mapRules.remove(ruleId);
+    infoRepo.markDeleted();
     if (dropPendingCmdlets && getCmdletManager() != null) {
       getCmdletManager().deleteCmdletByRule(ruleId);
     }
+    // removed last, so the deletion can be retried if it fails, even after a restart
+    infoRepo.delete();
+    mapRules.remove(ruleId);
   }
 
   @Audit(objectType = RULE, operation = START)
   public void activateRule(@AuditId long ruleId) throws IOException {
     checkNotPolicyRule(ruleId);
-    doActivateRule(ruleId);
+    submitRuleToScheduler(checkIfExists(ruleId).activate(this), false);
   }
 
+  /**
+   * Activates the rule of the replication policy. Its single run is executed immediately if the
+   * policy is launched after the scheduled time.
+   */
   @Audit(objectType = RULE, operation = START)
   public void activatePolicyRule(@AuditId long ruleId) throws IOException {
-    doActivateRule(ruleId);
-  }
-
-  private void doActivateRule(long ruleId) throws IOException {
-    RuleInfoRepo infoRepo = checkIfExists(ruleId);
-    submitRuleToScheduler(infoRepo.activate(this));
+    submitRuleToScheduler(checkIfExists(ruleId).activate(this), true);
   }
 
   @Audit(objectType = RULE, operation = STOP)
@@ -416,11 +419,11 @@ public class RuleManager
     }
   }
 
-  private boolean submitRuleToScheduler(RuleExecutor executor) {
+  private boolean submitRuleToScheduler(RuleExecutor executor, boolean runOverdue) {
     if (executor == null || executor.isExited()) {
       return false;
     }
-    execScheduler.addPeriodicityTask(executor);
+    execScheduler.addPeriodicityTask(executor, runOverdue);
     return true;
   }
 
@@ -430,6 +433,8 @@ public class RuleManager
     LOG.info("Starting ...");
     // after StateManager be ready
 
+    // single runs of the policies could be interrupted or missed because of the restart
+    Set<Long> policyRuleIds = getActualPolicyRuleIds();
     int numLaunched = 0;
     // Submit runnable rules to scheduler
     for (RuleInfoRepo infoRepo : mapRules.values()) {
@@ -441,11 +446,22 @@ public class RuleManager
         Optional.ofNullable(rule.getLastCheckTime())
             .filter(time -> time != 0)
             .ifPresent(si::setFirstCheckTime);
-        boolean sub = submitRuleToScheduler(ruleExecutor);
+        boolean sub = submitRuleToScheduler(ruleExecutor, policyRuleIds.contains(rule.getId()));
         numLaunched += sub ? 1 : 0;
       }
     }
     LOG.info("Started. " + numLaunched + " rules launched for execution.");
+  }
+
+  private Set<Long> getActualPolicyRuleIds() throws MetaStoreException {
+    try {
+      return metaStore.replicationPolicyRuleDao().getAll().stream()
+          .filter(policyRule -> !policyRule.isObsolete())
+          .map(ReplicationPolicyRule::getRuleId)
+          .collect(Collectors.toSet());
+    } catch (Exception e) {
+      throw new MetaStoreException(e);
+    }
   }
 
   /** Stop services. */

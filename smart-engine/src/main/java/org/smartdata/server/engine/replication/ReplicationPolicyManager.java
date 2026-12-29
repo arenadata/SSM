@@ -32,6 +32,7 @@ import org.smartdata.model.ClusterInfo;
 import org.smartdata.model.replication.ReplicationPoliciesInfo;
 import org.smartdata.model.replication.ReplicationPolicyInfo;
 import org.smartdata.model.replication.ReplicationPolicyStatus;
+import org.smartdata.model.replication.ReplicationSchedule;
 import org.smartdata.model.request.ReplicationPolicySearchRequest;
 import org.smartdata.security.SmartPrincipalManager;
 import org.smartdata.server.engine.ClusterListener;
@@ -243,7 +244,8 @@ public class ReplicationPolicyManager implements ClusterListener, Auditable {
   }
 
   /**
-   * Launches the created or resumes the paused policy.
+   * Launches the created or resumes the paused policy. The single run is executed immediately if
+   * its time has already passed.
    */
   public void startPolicy(long id) throws IOException {
     synchronized (launchLock) {
@@ -255,6 +257,7 @@ public class ReplicationPolicyManager implements ClusterListener, Auditable {
   @Audit(objectType = REPLICATION_POLICY, operation = START, transactional = true)
   private void launchPolicy(@AuditId long id) throws IOException {
     ReplicationPolicyInfo policy = changeStatus(id, EnumSet.of(CREATED, PAUSED), ACTIVE);
+    checkScheduleNotEnded(policy.getSchedule());
     // source locations or the target cluster may have changed since the rules were generated
     updateRules(policy);
     overlapValidator.validateLaunch(id, searchPolicies(
@@ -262,8 +265,9 @@ public class ReplicationPolicyManager implements ClusterListener, Auditable {
   }
 
   /**
-   * Stops the policy, dropping its unfinished operations, which are resubmitted once it's started
-   * again.
+   * Stops the policy, dropping unfinished operations of its running rules, which are resubmitted
+   * once the policy is started again. Operations of the finished rules aren't dropped, since these
+   * rules can't resubmit them.
    */
   public void pausePolicy(long id) throws IOException {
     stopPolicy(id);
@@ -416,6 +420,15 @@ public class ReplicationPolicyManager implements ClusterListener, Auditable {
         () -> policyDao.updateStatus(id, allowedStatuses, newStatus, clock.instant()),
         "Error updating policy " + id);
     return policy;
+  }
+
+  private void checkScheduleNotEnded(ReplicationSchedule schedule)
+      throws StateTransitionException {
+    Instant endTime = schedule.getEndTime();
+    if (endTime != null && !clock.instant().isBefore(endTime)) {
+      throw new StateTransitionException("Replication policy can't be launched, because its "
+          + "schedule ended at " + endTime + ", change the schedule first");
+    }
   }
 
   private static StateTransitionException policyUpdateException(ReplicationPolicyInfo policy) {
