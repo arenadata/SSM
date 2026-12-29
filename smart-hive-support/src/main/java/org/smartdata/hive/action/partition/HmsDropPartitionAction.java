@@ -52,13 +52,14 @@ public class HmsDropPartitionAction extends HmsAction {
       ArrayList<String> partitionValues = new ArrayList<>(partition.values());
       appendFormatLog("Dropping partition: %s", partitionValues);
 
-      getMetastoreClient().dropPartition(
-          message.getDB(),
-          message.getTable(),
-          partitionValues,
-          // deleteData
-          false
-      );
+      dropIfExists("partition " + partitionValues,
+          () -> getMetastoreClient().dropPartition(
+              message.getDB(),
+              message.getTable(),
+              partitionValues,
+              // deleteData
+              false
+          ));
     }
 
     appendLog("Partitions were successfully dropped");

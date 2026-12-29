@@ -41,8 +41,9 @@ public class HmsDropPartitionColumnStatsAction extends HmsAction {
     appendFormatLog("Dropping column stats of partition column %s.%s.%s.%s",
         message.getDB(), getTableName(), message.getPartName(), message.getColName());
 
-    getMetastoreClient().deletePartitionColumnStatistics(
-        message.getDB(), getTableName(), message.getPartName(), message.getColName(), null);
+    dropIfExists("column stats of " + message.getColName(),
+        () -> getMetastoreClient().deletePartitionColumnStatistics(
+            message.getDB(), getTableName(), message.getPartName(), message.getColName(), null));
 
     appendLog("Table column stats were successfully updated");
   }

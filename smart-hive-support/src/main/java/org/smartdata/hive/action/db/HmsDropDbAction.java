@@ -59,7 +59,7 @@ public class HmsDropDbAction extends HmsAction {
         // deleteData
         false,
         // ignoreUnknownDb
-        false,
+        isIdempotent(),
         // cascade,
         isCascade()
     );

@@ -40,6 +40,7 @@ public class HmsAlterDbAction extends HmsAction {
     AlterDatabaseMessage message = parseEventMessage(ALTER_DATABASE);
     appendFormatLog("Altering database %s", message.getDB());
 
+    String dbName = message.getDbObjBefore().getName();
     Database newDb = message.getDbObjAfter();
 
     if (newDb.isSetLocationUri()) {
@@ -50,7 +51,9 @@ public class HmsAlterDbAction extends HmsAction {
       newDb.setManagedLocationUri(renameNameService(newDb.getManagedLocationUri()));
     }
 
-    getMetastoreClient().alterDatabase(message.getDbObjBefore().getName(), newDb);
+    runIdempotently(() -> getMetastoreClient().alterDatabase(dbName, newDb),
+        failure -> !found(() -> getMetastoreClient().getDatabase(dbName))
+            && skip("database %s doesn't exist", dbName));
 
     appendLog("Database was successfully altered");
   }
